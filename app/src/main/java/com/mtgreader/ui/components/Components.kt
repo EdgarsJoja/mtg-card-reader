@@ -2,6 +2,11 @@ package com.mtgreader.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -44,56 +49,75 @@ inline fun <reified VM : ViewModel> appViewModel(key: String? = null, crossinlin
 
 private val SYMBOL = Regex("""\{([^}]+)\}""")
 
-/** Renders a mana cost like "{2}{U}{U}" as small coloured symbols. */
-@Composable
-fun ManaCost(cost: String, modifier: Modifier = Modifier, size: Dp = 16.dp) {
-    if (cost.isBlank()) return
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-        cost.split(" // ").forEachIndexed { i, face ->
-            if (i > 0) Text("//", style = MaterialTheme.typography.labelSmall)
-            SYMBOL.findAll(face).forEach { m ->
-                val sym = m.groupValues[1].replace("/", "")
-                val single = sym.length == 1 && sym[0] in "WUBRG"
-                val key = if (single) sym else if (sym.any { it in "WUBRG" }) sym.first { it in "WUBRG" }.toString() else "C"
-                Box(
-                    Modifier
-                        .size(size)
-                        .clip(CircleShape)
-                        .background(ManaColors.of(key))
-                        .border(0.5.dp, Color.Black.copy(alpha = 0.25f), CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (!single) SymbolText(sym.take(2), ManaColors.onColor(key))
-                }
-            }
+private class ManaToken(val text: String?, val colorKey: String, val separator: Boolean = false)
+
+/** "{2}{U/R}{X} // {G}" → symbols (with text for generic/hybrid/X) and face separators. */
+private fun parseMana(cost: String): List<ManaToken> = buildList {
+    cost.split(" // ").forEachIndexed { i, face ->
+        if (i > 0) add(ManaToken("//", "C", separator = true))
+        SYMBOL.findAll(face).forEach { m ->
+            val sym = m.groupValues[1].replace("/", "")
+            val single = sym.length == 1 && sym[0] in "WUBRG"
+            val key = if (single) sym else sym.firstOrNull { it in "WUBRG" }?.toString() ?: "C"
+            add(ManaToken(if (single) null else sym.take(2), key))
         }
     }
 }
 
+/** Reused drawing objects for [ManaCost] (one set per call site, not per symbol). */
+private class ManaPaints {
+    val text = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = android.graphics.Typeface.DEFAULT_BOLD
+    }
+    val bounds = android.graphics.Rect()
+}
+
 /**
- * Draws [text] centred on its actual glyph bounds (not the font's line box), sized from the
- * circle in px so it stays centred and fits regardless of the system font size.
+ * Renders a mana cost like "{2}{U}{U}" as small coloured symbols, all in a single Canvas:
+ * parsing happens once per cost and there is one draw node instead of several per symbol,
+ * which matters in long deck lists. Symbol text is centred on its glyph bounds.
  */
 @Composable
-private fun SymbolText(text: String, color: Color) {
-    val paint = remember(color) {
-        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = color.toArgb()
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            textAlign = android.graphics.Paint.Align.LEFT
-        }
-    }
-    val bounds = remember { android.graphics.Rect() }
-    Canvas(Modifier.fillMaxSize()) {
-        paint.textSize = size.minDimension * if (text.length == 1) 0.62f else 0.5f
-        paint.getTextBounds(text, 0, text.length, bounds)
-        drawIntoCanvas { canvas ->
-            canvas.nativeCanvas.drawText(
-                text,
-                center.x - bounds.exactCenterX(),
-                center.y - bounds.exactCenterY(),
-                paint,
-            )
+fun ManaCost(cost: String, modifier: Modifier = Modifier, size: Dp = 16.dp) {
+    if (cost.isBlank()) return
+    val tokens = remember(cost) { parseMana(cost) }
+    if (tokens.isEmpty()) return
+    val paints = remember { ManaPaints() }
+    val separatorColor = LocalContentColor.current
+    val gap = 2.dp
+    val separatorWidth = size * 0.8f
+    val width = tokens.fold(0.dp) { acc, t -> acc + if (t.separator) separatorWidth else size } + gap * (tokens.size - 1)
+    val description = remember(cost) { "Mana cost " + cost.replace("{", "").replace("}", " ").trim() }
+    val symbolSize = size // inside the Canvas block, `size` is the canvas size
+
+    Canvas(modifier.size(width, symbolSize).semantics { contentDescription = description }) {
+        val d = symbolSize.toPx()
+        val r = d / 2
+        val gapPx = gap.toPx()
+        val border = 0.5.dp.toPx()
+        val cy = this.size.height / 2
+        var x = 0f
+        for (t in tokens) {
+            val w = if (t.separator) separatorWidth.toPx() else d
+            val cx = x + w / 2
+            if (!t.separator) {
+                drawCircle(ManaColors.of(t.colorKey), radius = r, center = Offset(cx, cy))
+                drawCircle(Color.Black.copy(alpha = 0.25f), radius = r - border / 2, center = Offset(cx, cy), style = Stroke(border))
+            }
+            t.text?.let { text ->
+                val paint = paints.text
+                paint.color = (if (t.separator) separatorColor else ManaColors.onColor(t.colorKey)).toArgb()
+                paint.textSize = d * when {
+                    t.separator -> 0.6f
+                    text.length == 1 -> 0.62f
+                    else -> 0.5f
+                }
+                paint.getTextBounds(text, 0, text.length, paints.bounds)
+                drawIntoCanvas {
+                    it.nativeCanvas.drawText(text, cx - paints.bounds.exactCenterX(), cy - paints.bounds.exactCenterY(), paint)
+                }
+            }
+            x += w + gapPx
         }
     }
 }

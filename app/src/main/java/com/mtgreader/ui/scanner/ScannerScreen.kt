@@ -121,6 +121,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.boundsInRoot
@@ -289,10 +290,10 @@ fun ScannerScreen(
                     detectTransformGestures { _, _, zoom, _ -> if (zoom != 1f) camera.zoomBy(zoom) }
                 },
         )
-        FocusRing(focusPoint, focusAnim.value)
+        FocusRing(focusPoint) { focusAnim.value }
         CardGuide(
-            flash = flash.value,
-            glow = glow.value,
+            flash = { flash.value },
+            glow = { glow.value },
             glowColor = glowColor,
             highlight = state.liveSaved,
             beamActive = scanning,
@@ -398,18 +399,23 @@ fun ScannerScreen(
             val endW = with(density) { 60.dp.toPx() }
             val endH = with(density) { 84.dp.toPx() }
             val endX = target.x + with(density) { 16.dp.toPx() }
-            val t = fly.value
-            val w = lerp(start.width, endW, t)
-            val h = lerp(start.height, endH, t)
-            val x = lerp(start.left, endX, t)
-            val y = lerp(start.top, target.y, t)
+            // Fixed size, animated only via offset/scale lambdas: no recomposition per frame.
             CardImage(
                 card.image,
                 null,
                 Modifier
-                    .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
-                    .size(with(density) { w.toDp() }, with(density) { h.toDp() })
-                    .graphicsLayer { alpha = if (t < 0.1f) t * 10f else 1f },
+                    .offset {
+                        val t = fly.value
+                        IntOffset(lerp(start.left, endX, t).roundToInt(), lerp(start.top, target.y, t).roundToInt())
+                    }
+                    .size(with(density) { start.width.toDp() }, with(density) { start.height.toDp() })
+                    .graphicsLayer {
+                        val t = fly.value
+                        transformOrigin = TransformOrigin(0f, 0f)
+                        scaleX = lerp(1f, endW / start.width, t)
+                        scaleY = lerp(1f, endH / start.height, t)
+                        alpha = if (t < 0.1f) t * 10f else 1f
+                    },
             )
         }
     }
@@ -583,7 +589,7 @@ private fun RecentStrip(recent: List<RecentScan>, hiddenKey: Long?) {
  * [flash] pulses on detection; [glow] pulses in the saved card's colour identity.
  */
 @Composable
-private fun CardGuide(flash: Float, glow: Float, glowColor: Color, highlight: Boolean, beamActive: Boolean) {
+private fun CardGuide(flash: () -> Float, glow: () -> Float, glowColor: Color, highlight: Boolean, beamActive: Boolean) {
     val accent = MaterialTheme.colorScheme.primary
     val bracket by animateColorAsState(if (highlight) SavedGreen else Color.White, label = "bracket")
     val beamAlpha by animateFloatAsState(if (beamActive) 1f else 0f, tween(300), label = "beamAlpha")
@@ -594,6 +600,8 @@ private fun CardGuide(flash: Float, glow: Float, glowColor: Color, highlight: Bo
         label = "beamPos",
     )
     Canvas(Modifier.fillMaxSize().graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)) {
+        val flash = flash()
+        val glow = glow()
         val r = GuideGeometry.rect(size.width, size.height)
         val radius = CornerRadius(r.width * 0.05f)
         drawRect(Color.Black.copy(alpha = 0.4f))
@@ -757,9 +765,11 @@ private fun CameraPreview(
 
 /** Expanding/fading ring where the user tapped to focus. */
 @Composable
-private fun FocusRing(point: Offset?, progress: Float) {
-    if (point == null || progress >= 1f) return
+private fun FocusRing(point: Offset?, progress: () -> Float) {
+    if (point == null) return
     Canvas(Modifier.fillMaxSize()) {
+        val progress = progress()
+        if (progress >= 1f) return@Canvas
         val r = 28.dp.toPx() * (1.3f - 0.3f * progress)
         drawCircle(Color.White.copy(alpha = 1f - progress), radius = r, center = point, style = Stroke(2.dp.toPx()))
     }

@@ -150,6 +150,9 @@ fun DeckScreen(deckId: Long, onBack: () -> Unit, onScanMore: () -> Unit, openAdd
         onBack()
     }
     var viewerId by remember { mutableStateOf<Long?>(null) }
+    // Only the card being opened/closed takes part in the shared-element transition; registering
+    // every thumbnail as a shared element makes list layout noticeably slower.
+    var sharedId by remember { mutableStateOf<Long?>(null) }
     var printingFor by remember { mutableStateOf<DeckEntryEntity?>(null) }
     val gridState = rememberLazyGridState()
     val onPlay by vm.onPlay.collectAsStateWithLifecycle()
@@ -157,7 +160,7 @@ fun DeckScreen(deckId: Long, onBack: () -> Unit, onScanMore: () -> Unit, openAdd
     /** Odds of drawing at least one copy of this card (all printings in the main deck). */
     fun oddsFor(e: DeckEntryEntity): String? {
         if (e.board != Board.MAIN || state.main < 7) return null
-        val copies = state.ordered.filter { it.board == Board.MAIN && it.name == e.name }.sumOf { it.quantity }
+        val copies = state.mainCopiesByName[e.name] ?: 0
         return formatCardOdds(state.main, copies, onPlay)
     }
 
@@ -176,15 +179,16 @@ fun DeckScreen(deckId: Long, onBack: () -> Unit, onScanMore: () -> Unit, openAdd
                     onBack = exit,
                     onAddCard = { adding = true },
                     onScanMore = onScanMore,
-                    onOpen = { viewerId = it.id },
-                    onOpenCard = { name -> state.ordered.firstOrNull { it.name == name }?.let { viewerId = it.id } },
+                    sharedId = sharedId,
+                    onOpen = { sharedId = it.id; viewerId = it.id },
+                    onOpenCard = { name -> state.ordered.firstOrNull { it.name == name }?.let { sharedId = it.id; viewerId = it.id } },
                 )
             } else {
                 CardViewer(
                     entries = state.ordered,
                     startIndex = state.ordered.indexOfFirst { it.id == openId },
                     animatedScope = this@AnimatedContent,
-                    onClose = { viewerId = null },
+                    onClose = { current -> sharedId = current?.id; viewerId = null },
                     onPlus = vm::increment,
                     onMinus = vm::decrement,
                     onMove = { vm.moveTo(it, if (it.board == Board.MAIN) Board.SIDE else Board.MAIN) },
@@ -229,6 +233,7 @@ private fun SharedTransitionScope.DeckContent(
     onBack: () -> Unit,
     onAddCard: () -> Unit,
     onScanMore: () -> Unit,
+    sharedId: Long?,
     onOpen: (DeckEntryEntity) -> Unit,
     onOpenCard: (String) -> Unit,
 ) {
@@ -361,12 +366,12 @@ private fun SharedTransitionScope.DeckContent(
                 }
                 if (grid) {
                     items(section.entries, key = { it.id }) { e ->
-                        GridCard(e, animatedScope, onClick = { onOpen(e) }, modifier = Modifier.animateItem())
+                        GridCard(e, animatedScope, shared = e.id == sharedId, onClick = { onOpen(e) }, modifier = Modifier.animateItem())
                     }
                 } else {
                     items(section.entries, key = { it.id }, span = { GridItemSpan(maxLineSpan) }) { e ->
                         EntryRow(
-                            e, animatedScope,
+                            e, animatedScope, shared = e.id == sharedId,
                             onClick = { onOpen(e) },
                             onPlus = { vm.increment(e) },
                             onMinus = { vm.decrement(e) },
@@ -538,6 +543,7 @@ private fun HeroPill(text: String) {
 private fun SharedTransitionScope.EntryRow(
     entry: DeckEntryEntity,
     animatedScope: AnimatedVisibilityScope,
+    shared: Boolean,
     onClick: () -> Unit,
     onPlus: () -> Unit,
     onMinus: () -> Unit,
@@ -550,7 +556,7 @@ private fun SharedTransitionScope.EntryRow(
         CardImage(
             entry.imageSmall, entry.name,
             Modifier
-                .sharedElement(rememberSharedContentState("card-${entry.id}"), animatedVisibilityScope = animatedScope)
+                .then(sharedCard(shared, entry.id, animatedScope))
                 .width(44.dp).height(62.dp),
         )
         Spacer(Modifier.width(12.dp))
@@ -574,12 +580,23 @@ private fun SharedTransitionScope.EntryRow(
     }
 }
 
+/** Shared-element modifier for the one card that is animating to/from the viewer; a no-op otherwise. */
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun SharedTransitionScope.sharedCard(enabled: Boolean, id: Long, animatedScope: AnimatedVisibilityScope): Modifier =
+    if (enabled) {
+        Modifier.sharedElement(rememberSharedContentState("card-$id"), animatedVisibilityScope = animatedScope)
+    } else {
+        Modifier
+    }
+
 /** Card image in "binder" view; extra copies peek out behind it like a small stack. */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun SharedTransitionScope.GridCard(
     entry: DeckEntryEntity,
     animatedScope: AnimatedVisibilityScope,
+    shared: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -604,7 +621,7 @@ private fun SharedTransitionScope.GridCard(
             CardImage(
                 entry.imageNormal ?: entry.imageSmall, entry.name,
                 Modifier
-                    .sharedElement(rememberSharedContentState("card-${entry.id}"), animatedVisibilityScope = animatedScope)
+                    .then(sharedCard(shared, entry.id, animatedScope))
                     .matchParentSize(),
             )
             if (entry.quantity > 1) {

@@ -3,6 +3,7 @@ package com.mtgreader.ui.deck
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -22,6 +23,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.map
@@ -30,11 +33,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** Section of the deck list ("Creatures", "Lands", "Sideboard"…). */
+/** Section of the deck list ("Creatures", "Lands", "Sideboard"…). Immutable: only ever replaced. */
+@Immutable
 data class DeckSection(val title: String, val entries: List<DeckEntryEntity>) {
     val count get() = entries.sumOf { it.quantity }
 }
 
+@Immutable
 data class DeckUiState(
     val name: String = "",
     val createdAt: Long = 0,
@@ -48,12 +53,19 @@ data class DeckUiState(
     /** All entries in display order (sections flattened), used by the card viewer pager. */
     val ordered: List<DeckEntryEntity> = emptyList(),
     val colors: Set<String> = emptySet(),
+    /** Copies per card name across both boards, and in the main deck only. */
+    val copiesByName: Map<String, Int> = emptyMap(),
+    val mainCopiesByName: Map<String, Int> = emptyMap(),
 )
 
 @OptIn(kotlinx.coroutines.FlowPreview::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class DeckViewModel(private val c: AppContainer, val deckId: Long) : ViewModel() {
 
-    val state: StateFlow<DeckUiState> = combine(c.decks.deck(deckId), c.decks.entries(deckId)) { deck, entries ->
+    /** One Room observer for the deck's cards, shared by everything below. */
+    private val entries = c.decks.entries(deckId).shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
+
+    // Derived data (sections, stats, totals) is computed off the main thread on every change.
+    val state: StateFlow<DeckUiState> = combine(c.decks.deck(deckId), entries) { deck, entries ->
         val sections = sections(entries)
         DeckUiState(
             name = deck?.name.orEmpty(),
@@ -67,8 +79,10 @@ class DeckViewModel(private val c: AppContainer, val deckId: Long) : ViewModel()
             side = entries.filter { it.board == Board.SIDE }.sumOf { it.quantity },
             priceUsd = entries.sumOf { (it.priceUsd?.toDoubleOrNull() ?: 0.0) * it.quantity },
             loaded = true,
+            copiesByName = entries.groupingBy { it.name.lowercase() }.fold(0) { acc, e -> acc + e.quantity },
+            mainCopiesByName = entries.filter { it.board == Board.MAIN }.groupingBy { it.name }.fold(0) { acc, e -> acc + e.quantity },
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DeckUiState())
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DeckUiState())
 
     val exportFormat = c.settings.settings.map { it.exportFormat }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ExportFormat.CSV)
@@ -77,12 +91,13 @@ class DeckViewModel(private val c: AppContainer, val deckId: Long) : ViewModel()
     val onPlay = MutableStateFlow(true)
 
     /** Format checks; null while loading. Re-run when the deck's cards change. */
-    val formats: StateFlow<List<FormatResult>?> = c.decks.entries(deckId)
+    val formats: StateFlow<List<FormatResult>?> = entries
         .debounce(400)
         .mapLatest { entries ->
             val legal = c.cards.legalities(entries.map { it.name }.toSet())
             LegalityChecker.checkAll(entries, legal)
         }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val tags: StateFlow<List<String>> = c.decks.tags(deckId).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -126,7 +141,7 @@ class DeckViewModel(private val c: AppContainer, val deckId: Long) : ViewModel()
     }
 
     /** Copies of [name] already in the deck (both boards). */
-    fun copiesOf(name: String): Int = state.value.ordered.filter { it.name.equals(name, ignoreCase = true) }.sumOf { it.quantity }
+    fun copiesOf(name: String): Int = state.value.copiesByName[name.lowercase()] ?: 0
 
     /** Deletes the deck if it has no cards (a "New deck" left empty). */
     fun deleteIfEmpty() {

@@ -3,7 +3,10 @@ package com.mtgreader.ui.deck
 import com.mtgreader.data.db.Board
 import com.mtgreader.data.db.DeckEntryEntity
 
-/** Numbers behind the deck screen's charts. Pure so it can be unit tested. */
+/**
+ * Numbers behind the deck screen's charts. Pure so it can be unit tested. Never mutated after
+ * construction; declared stable for Compose in app/compose_stability.conf.
+ */
 data class DeckStats(
     /** Non-land main-deck card counts per mana value: index 0..6, index 7 = "7+". */
     val curve: IntArray,

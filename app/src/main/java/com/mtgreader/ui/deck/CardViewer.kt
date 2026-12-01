@@ -130,8 +130,8 @@ fun SharedTransitionScope.CardViewer(
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     TiltCard(
                         entry = e,
-                        tiltX = if (page == pager.currentPage) tilt.x else 0f,
-                        tiltY = if (page == pager.currentPage) tilt.y else 0f,
+                        // Read lazily in the draw phase: sensor updates (~50 Hz) only redraw the card.
+                        tilt = { if (page == pager.currentPage) Offset(tilt.x, tilt.y) else Offset.Zero },
                         onDrag = tilt::drag,
                         onDragEnd = tilt::release,
                         modifier = Modifier.sharedElement(
@@ -201,8 +201,7 @@ fun SharedTransitionScope.CardViewer(
 @Composable
 private fun TiltCard(
     entry: DeckEntryEntity,
-    tiltX: Float,
-    tiltY: Float,
+    tilt: () -> Offset,
     onDrag: (Offset) -> Unit,
     onDragEnd: () -> Unit,
     modifier: Modifier = Modifier,
@@ -223,8 +222,9 @@ private fun TiltCard(
                 }
             }
             .graphicsLayer {
-                rotationX = tiltX
-                rotationY = tiltY
+                val t = tilt()
+                rotationX = t.x
+                rotationY = t.y
                 cameraDistance = 14f * density
                 shadowElevation = 24.dp.toPx()
                 this.shape = shape
@@ -234,7 +234,8 @@ private fun TiltCard(
             .drawWithContent {
                 drawContent()
                 // Foil sheen: a diagonal light band whose position follows the tilt.
-                val shift = (tiltY - tiltX) / MAX_TILT // -2..2
+                val t = tilt()
+                val shift = (t.y - t.x) / MAX_TILT // -2..2
                 val cx = size.width * (0.5f + shift * 0.45f)
                 val band = size.width * 0.55f
                 drawRect(

@@ -19,7 +19,10 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.mtgreader.data.Settings
+import com.mtgreader.data.AppTheme
+import com.mtgreader.data.DarkMode
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import com.mtgreader.ui.deck.DeckScreen
 import com.mtgreader.ui.decks.DecksScreen
 import com.mtgreader.ui.scanner.ScannerScreen
@@ -31,19 +34,24 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val settingsFlow = (application as MtgReaderApp).container.settings.settings
+        // Only theme-related settings: other settings writes (sort order, export format, …) must
+        // not recompose the whole app through the theme.
+        val appearance = (application as MtgReaderApp).container.settings.settings
+            .map { it.theme to it.darkMode }
+            .distinctUntilChanged()
         setContent {
             // Render nothing until settings are read (one frame) so the theme never flashes.
-            val settings by settingsFlow.collectAsStateWithLifecycle<Settings?>(initialValue = null)
-            val s = settings
+            val current by appearance.collectAsStateWithLifecycle<Pair<AppTheme, DarkMode>?>(initialValue = null)
+            val s = current
             if (s != null) {
-                val dark = isDark(s.darkMode)
+                val (theme, darkMode) = s
+                val dark = isDark(darkMode)
                 LaunchedEffect(dark) {
                     // Keep status/navigation bar icons readable when the app's dark mode differs from the system's.
                     val style = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                     enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
                 }
-                MtgReaderTheme(theme = s.theme, darkMode = s.darkMode) {
+                MtgReaderTheme(theme = theme, darkMode = darkMode) {
                     // Root surface: every screen inherits onBackground as its default text/icon colour.
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { AppNavigation() }
                 }
