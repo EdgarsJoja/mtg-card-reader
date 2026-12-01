@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Two stacked cards with a scan line -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FF8F75E0"
+        android:pathData="M40,30h26a4,4 0,0 1,4 4v38a4,4 0,0 1,-4 4h-26a4,4 0,0 1,-4 -4v-38a4,4 0,0 1,4 -4z"/>
+    <path android:fillColor="#FFF5EEDC"
+        android:pathData="M46,34h26a4,4 0,0 1,4 4v38a4,4 0,0 1,-4 4h-26a4,4 0,0 1,-4 -4v-38a4,4 0,0 1,4 -4z"/>
+    <path android:fillColor="#FF2A1B5C"
+        android:pathData="M49,38h20a2,2 0,0 1,2 2v14a2,2 0,0 1,-2 2h-20a2,2 0,0 1,-2 -2v-14a2,2 0,0 1,2 -2z"/>
+    <path android:fillColor="#FFE0A526"
+        android:pathData="M38,59h44v3h-44z"/>
+</vector>

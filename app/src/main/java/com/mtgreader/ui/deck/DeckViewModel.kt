@@ -1,0 +1,138 @@
+package com.mtgreader.ui.deck
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.core.content.FileProvider
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.mtgreader.AppContainer
+import com.mtgreader.data.db.Board
+import com.mtgreader.data.db.CardEntity
+import com.mtgreader.data.db.DeckEntryEntity
+import com.mtgreader.export.DeckExporter
+import com.mtgreader.export.ExportFormat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/** Section of the deck list ("Creatures", "Lands", "Sideboard"…). */
+data class DeckSection(val title: String, val entries: List<DeckEntryEntity>) {
+    val count get() = entries.sumOf { it.quantity }
+}
+
+data class DeckUiState(
+    val name: String = "",
+    val createdAt: Long = 0,
+    val sections: List<DeckSection> = emptyList(),
+    val main: Int = 0,
+    val side: Int = 0,
+    val priceUsd: Double = 0.0,
+    val loaded: Boolean = false,
+)
+
+class DeckViewModel(private val c: AppContainer, val deckId: Long) : ViewModel() {
+
+    val state: StateFlow<DeckUiState> = combine(c.decks.deck(deckId), c.decks.entries(deckId)) { deck, entries ->
+        DeckUiState(
+            name = deck?.name.orEmpty(),
+            createdAt = deck?.createdAt ?: 0,
+            sections = sections(entries),
+            main = entries.filter { it.board == Board.MAIN }.sumOf { it.quantity },
+            side = entries.filter { it.board == Board.SIDE }.sumOf { it.quantity },
+            priceUsd = entries.sumOf { (it.priceUsd?.toDoubleOrNull() ?: 0.0) * it.quantity },
+            loaded = true,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DeckUiState())
+
+    val exportFormat = c.settings.settings.map { it.exportFormat }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ExportFormat.CSV)
+
+    private val _printings = MutableStateFlow<List<CardEntity>?>(null)
+    val printings: StateFlow<List<CardEntity>?> = _printings
+
+    fun increment(e: DeckEntryEntity) = viewModelScope.launch { c.decks.adjust(e.id, +1) }
+    fun decrement(e: DeckEntryEntity) = viewModelScope.launch { c.decks.adjust(e.id, -1) }
+    fun remove(e: DeckEntryEntity) = viewModelScope.launch { c.decks.remove(e.id) }
+    fun moveTo(e: DeckEntryEntity, board: Board) = viewModelScope.launch { c.decks.moveToBoard(e, board) }
+    fun rename(name: String) = viewModelScope.launch { c.decks.rename(deckId, name) }
+    fun delete(onDone: () -> Unit) = viewModelScope.launch { c.decks.delete(deckId); onDone() }
+
+    fun loadPrintings(e: DeckEntryEntity) {
+        _printings.value = null
+        viewModelScope.launch { _printings.value = c.cards.printings(e.name) }
+    }
+
+    fun changePrinting(e: DeckEntryEntity, card: CardEntity) = viewModelScope.launch {
+        c.cards.cache(card)
+        c.decks.changePrinting(e, card)
+    }
+
+    fun rememberFormat(f: ExportFormat) = viewModelScope.launch { c.settings.setExportFormat(f) }
+
+    private suspend fun render(format: ExportFormat): String {
+        val s = state.value
+        val entries = c.decks.entriesOnce(deckId)
+        return withContext(Dispatchers.Default) { DeckExporter.export(format, s.name, entries, s.createdAt) }
+    }
+
+    /** Builds a share intent with the exported file attached. */
+    suspend fun shareIntent(context: Context, format: ExportFormat): Intent {
+        val content = render(format)
+        val file = withContext(Dispatchers.IO) {
+            val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+            File(dir, DeckExporter.fileName(state.value.name, format)).apply { writeText(content) }
+        }
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = format.mimeType
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, state.value.name)
+            if (format != ExportFormat.JSON) putExtra(Intent.EXTRA_TEXT, content.take(MAX_SHARE_TEXT))
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return Intent.createChooser(send, "Export ${state.value.name}")
+    }
+
+    suspend fun saveTo(context: Context, uri: Uri, format: ExportFormat) {
+        val content = render(format)
+        withContext(Dispatchers.IO) {
+            context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(content) }
+        }
+    }
+
+    companion object {
+        private const val MAX_SHARE_TEXT = 50_000
+        private val TYPE_ORDER = listOf(
+            "Creature", "Planeswalker", "Battle", "Instant", "Sorcery", "Artifact", "Enchantment", "Land",
+        )
+
+        fun primaryType(typeLine: String): String {
+            val front = typeLine.substringBefore("//").substringBefore("—")
+            return TYPE_ORDER.firstOrNull { front.contains(it) } ?: "Other"
+        }
+
+        fun sections(entries: List<DeckEntryEntity>): List<DeckSection> {
+            val (main, side) = entries.partition { it.board == Board.MAIN }
+            val grouped = main.groupBy { primaryType(it.typeLine) }
+            val ordered = (TYPE_ORDER + "Other").mapNotNull { t ->
+                grouped[t]?.let { list ->
+                    val title = when (t) {
+                        "Sorcery" -> "Sorceries"
+                        "Other" -> "Other"
+                        else -> "${t}s"
+                    }
+                    DeckSection(title, list.sortedWith(compareBy({ it.cmc }, { it.name })))
+                }
+            }
+            return if (side.isEmpty()) ordered else ordered + DeckSection("Sideboard", side.sortedWith(compareBy({ it.cmc }, { it.name })))
+        }
+    }
+}
