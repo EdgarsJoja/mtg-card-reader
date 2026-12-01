@@ -33,6 +33,9 @@ class CardRepository(
 
     suspend fun hasOfflineData(): Boolean = cardDao.bulkCount() > 0
 
+    /** True once the card-name index is in memory (searches are then instant). */
+    val isIndexReady: Boolean get() = index != null
+
     fun invalidateIndex() {
         index = null
     }
