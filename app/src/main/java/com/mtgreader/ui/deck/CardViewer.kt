@@ -73,6 +73,8 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.mtgreader.data.db.Board
 import com.mtgreader.data.db.DeckEntryEntity
+import com.mtgreader.data.ImageUrls
+import com.mtgreader.ui.components.CardShape
 import com.mtgreader.ui.components.ManaCost
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -205,7 +207,7 @@ private fun TiltCard(
     onDragEnd: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(4.5f)
+    val shape = CardShape
     val foil = when (entry.rarity) {
         "mythic" -> 0.55f
         "rare" -> 0.4f
@@ -250,7 +252,7 @@ private fun TiltCard(
             },
     ) {
         AsyncImage(
-            model = entry.imageNormal ?: entry.imageSmall,
+            model = ImageUrls.crop(entry.imageNormal ?: entry.imageSmall),
             contentDescription = entry.name,
             contentScale = ContentScale.Crop,
             modifier = Modifier.matchParentSize().clip(shape).background(MaterialTheme.colorScheme.surfaceVariant),

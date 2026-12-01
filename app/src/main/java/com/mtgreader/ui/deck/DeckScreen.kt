@@ -112,12 +112,17 @@ import com.mtgreader.data.db.DeckEntryEntity
 import com.mtgreader.export.DeckExporter
 import com.mtgreader.export.ExportFormat
 import com.mtgreader.ui.components.CardImage
+import com.mtgreader.ui.components.CardShape
 import com.mtgreader.ui.components.ColorPips
 import com.mtgreader.ui.components.ManaCost
 import com.mtgreader.ui.components.appViewModel
 import com.mtgreader.ui.decks.RenameDialog
 import kotlinx.coroutines.launch
 import java.util.Locale
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material3.ExtendedFloatingActionButton
+import com.mtgreader.ui.components.AddCardSheet
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.Label
@@ -135,9 +140,15 @@ private val HeroHeight = 300.dp
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-fun DeckScreen(deckId: Long, onBack: () -> Unit, onScanMore: () -> Unit) {
+fun DeckScreen(deckId: Long, onBack: () -> Unit, onScanMore: () -> Unit, openAdd: Boolean = false) {
     val vm = appViewModel(key = "deck-$deckId") { DeckViewModel(it, deckId) }
     val state by vm.state.collectAsStateWithLifecycle()
+    // "New deck" opens straight into the add sheet; such a deck is discarded if left empty.
+    var adding by rememberSaveable { mutableStateOf(openAdd) }
+    val exit = {
+        if (openAdd) vm.deleteIfEmpty()
+        onBack()
+    }
     var viewerId by remember { mutableStateOf<Long?>(null) }
     var printingFor by remember { mutableStateOf<DeckEntryEntity?>(null) }
     val gridState = rememberLazyGridState()
@@ -162,7 +173,8 @@ fun DeckScreen(deckId: Long, onBack: () -> Unit, onScanMore: () -> Unit) {
                     state = state,
                     gridState = gridState,
                     animatedScope = this@AnimatedContent,
-                    onBack = onBack,
+                    onBack = exit,
+                    onAddCard = { adding = true },
                     onScanMore = onScanMore,
                     onOpen = { viewerId = it.id },
                     onOpenCard = { name -> state.ordered.firstOrNull { it.name == name }?.let { viewerId = it.id } },
@@ -187,6 +199,24 @@ fun DeckScreen(deckId: Long, onBack: () -> Unit, onScanMore: () -> Unit) {
     }
 
     printingFor?.let { entry -> PrintingSheet(vm, entry, onDismiss = { printingFor = null }) }
+
+    BackHandler(enabled = openAdd && viewerId == null && !adding) { exit() }
+
+    if (adding) {
+        val notice by vm.notice.collectAsStateWithLifecycle()
+        val board by vm.addBoard.collectAsStateWithLifecycle()
+        AddCardSheet(
+            search = vm.search,
+            onAdd = { name, copies -> vm.addByName(name, copies) },
+            onDismiss = { adding = false; vm.clearNotice() },
+            title = "Add cards",
+            inDeck = vm::copiesOf,
+            board = board,
+            onBoardChange = { vm.addBoard.value = it },
+            notice = notice,
+            onUndo = vm::undoAdd,
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
@@ -197,6 +227,7 @@ private fun SharedTransitionScope.DeckContent(
     gridState: LazyGridState,
     animatedScope: AnimatedVisibilityScope,
     onBack: () -> Unit,
+    onAddCard: () -> Unit,
     onScanMore: () -> Unit,
     onOpen: (DeckEntryEntity) -> Unit,
     onOpenCard: (String) -> Unit,
@@ -226,6 +257,8 @@ private fun SharedTransitionScope.DeckContent(
     val barColor by animateColorAsState(if (solidBar) MaterialTheme.colorScheme.surface else Color.Transparent, label = "bar")
     val barContent by animateColorAsState(if (solidBar) MaterialTheme.colorScheme.onSurface else Color.White, label = "barContent")
     val titleAlpha by animateFloatAsState(if (solidBar) 1f else 0f, label = "title")
+    // The FAB shrinks to an icon once the user scrolls into the card list.
+    val fabCollapsed by remember { derivedStateOf { gridState.firstVisibleItemIndex > 2 } }
 
     // Item indices of section headers, for the "jump to section" chips.
     val hasCards = state.sections.isNotEmpty()
@@ -291,7 +324,18 @@ private fun SharedTransitionScope.DeckContent(
                         Spacer(Modifier.height(8.dp))
                         Text("This deck is empty", style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.height(12.dp))
-                        Button(onClick = onScanMore) { Text("Scan cards") }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = onScanMore) {
+                                Icon(Icons.Default.CameraAlt, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Scan cards")
+                            }
+                            OutlinedButton(onClick = onAddCard) {
+                                Icon(Icons.Default.Keyboard, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Add by name")
+                            }
+                        }
                     }
                 }
             }
@@ -359,6 +403,15 @@ private fun SharedTransitionScope.DeckContent(
             ),
         )
 
+        if (hasCards) {
+            ExtendedFloatingActionButton(
+                onClick = onAddCard,
+                expanded = !fabCollapsed,
+                icon = { Icon(Icons.Default.Add, null) },
+                text = { Text("Add card") },
+                modifier = Modifier.align(Alignment.BottomEnd).windowInsetsPadding(WindowInsets.navigationBars).padding(16.dp),
+            )
+        }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars))
     } }
 
@@ -530,7 +583,7 @@ private fun SharedTransitionScope.GridCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(6)
+    val shape = CardShape
     Column(modifier.clickable(onClick = onClick)) {
         Box(Modifier.fillMaxWidth().aspectRatio(63f / 88f)) {
             val layers = (entry.quantity - 1).coerceIn(0, 2)
@@ -597,7 +650,7 @@ private fun PrintingSheet(vm: DeckViewModel, entry: DeckEntryEntity, onDismiss: 
                             CardImage(
                                 card.imageSmall, card.name,
                                 Modifier.width(110.dp).height(153.dp).then(
-                                    if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(6)) else Modifier,
+                                    if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CardShape) else Modifier,
                                 ),
                             )
                             Text(

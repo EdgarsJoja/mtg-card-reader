@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Style
@@ -118,6 +119,9 @@ class DecksViewModel(private val c: AppContainer) : ViewModel() {
         if (q.trim().length < 2) flowOf(emptyList()) else decks.cardHits(q.trim())
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    /** Creates an empty deck for adding cards by name. */
+    fun newDeck(onCreated: (Long) -> Unit) = viewModelScope.launch { onCreated(decks.createDeck()) }
+
     fun toggleTag(tag: String) = selectedTags.update { if (tag in it) it - tag else it + tag }
     fun setSort(s: DeckSort) = viewModelScope.launch { c.settings.setDeckSort(s) }
     fun setTags(id: Long, tags: List<String>) = viewModelScope.launch { decks.setTags(id, tags) }
@@ -127,7 +131,7 @@ class DecksViewModel(private val c: AppContainer) : ViewModel() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DecksScreen(onOpenDeck: (Long) -> Unit, onNewScan: () -> Unit, onSettings: () -> Unit) {
+fun DecksScreen(onOpenDeck: (Long) -> Unit, onNewScan: () -> Unit, onNewDeck: (Long) -> Unit, onSettings: () -> Unit) {
     val vm = appViewModel { DecksViewModel(it) }
     val total by vm.total.collectAsStateWithLifecycle()
     val decks by vm.visible.collectAsStateWithLifecycle()
@@ -154,11 +158,20 @@ fun DecksScreen(onOpenDeck: (Long) -> Unit, onNewScan: () -> Unit, onSettings: (
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = onNewScan,
-                icon = { Icon(Icons.Default.CameraAlt, contentDescription = null) },
-                text = { Text("Scan deck") },
-            )
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ExtendedFloatingActionButton(
+                    onClick = { vm.newDeck(onNewDeck) },
+                    icon = { Icon(Icons.Default.Keyboard, contentDescription = null) },
+                    text = { Text("New deck") },
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+                ExtendedFloatingActionButton(
+                    onClick = onNewScan,
+                    icon = { Icon(Icons.Default.CameraAlt, contentDescription = null) },
+                    text = { Text("Scan deck") },
+                )
+            }
         },
     ) { padding ->
         when (total) {
@@ -331,7 +344,7 @@ private fun EmptyState(modifier: Modifier) {
         Text("No decks yet", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Tap \"Scan deck\", point the camera at your cards and flip through them. Every card is recognized and saved automatically.",
+            "Tap \"Scan deck\", point the camera at your cards and flip through them. Every card is recognized and saved automatically. Or tap \"New deck\" to add cards by typing their names.",
             textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

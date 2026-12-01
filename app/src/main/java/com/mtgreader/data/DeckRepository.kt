@@ -47,9 +47,9 @@ class DeckRepository(private val dao: DeckDao) {
         if (dao.entries(id).isEmpty()) dao.deleteDeck(id)
     }
 
-    suspend fun addCard(deckId: Long, card: CardEntity, board: Board): Long {
+    suspend fun addCard(deckId: Long, card: CardEntity, board: Board, quantity: Int = 1): Long {
         val now = System.currentTimeMillis()
-        return dao.addCopies(deckId, DeckEntryEntity.from(deckId, card, board, 1, now), 1, now)
+        return dao.addCopies(deckId, DeckEntryEntity.from(deckId, card, board, quantity, now), quantity, now)
     }
 
     suspend fun adjust(entryId: Long, delta: Int) = dao.adjust(entryId, delta, System.currentTimeMillis())

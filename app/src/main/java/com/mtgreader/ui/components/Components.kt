@@ -1,6 +1,12 @@
 package com.mtgreader.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,10 +22,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -28,6 +32,7 @@ import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
 import com.mtgreader.AppContainer
 import com.mtgreader.MtgReaderApp
+import com.mtgreader.data.ImageUrls
 import com.mtgreader.ui.theme.ManaColors
 
 /** ViewModel factory backed by the app's manual DI container. */
@@ -58,16 +63,37 @@ fun ManaCost(cost: String, modifier: Modifier = Modifier, size: Dp = 16.dp) {
                         .border(0.5.dp, Color.Black.copy(alpha = 0.25f), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (!single) {
-                        Text(
-                            sym.take(2),
-                            color = ManaColors.onColor(key),
-                            fontSize = (size.value * 0.55f).sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
+                    if (!single) SymbolText(sym.take(2), ManaColors.onColor(key))
                 }
             }
+        }
+    }
+}
+
+/**
+ * Draws [text] centred on its actual glyph bounds (not the font's line box), sized from the
+ * circle in px so it stays centred and fits regardless of the system font size.
+ */
+@Composable
+private fun SymbolText(text: String, color: Color) {
+    val paint = remember(color) {
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color.toArgb()
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            textAlign = android.graphics.Paint.Align.LEFT
+        }
+    }
+    val bounds = remember { android.graphics.Rect() }
+    Canvas(Modifier.fillMaxSize()) {
+        paint.textSize = size.minDimension * if (text.length == 1) 0.62f else 0.5f
+        paint.getTextBounds(text, 0, text.length, bounds)
+        drawIntoCanvas { canvas ->
+            canvas.nativeCanvas.drawText(
+                text,
+                center.x - bounds.exactCenterX(),
+                center.y - bounds.exactCenterY(),
+                paint,
+            )
         }
     }
 }
@@ -89,15 +115,21 @@ fun ColorPips(colors: Set<String>, modifier: Modifier = Modifier) {
     }
 }
 
-/** Card image with the proper card aspect ratio and rounded corners. */
+/** Rounded corners for every card face, so all views and printings look the same. */
+val CardShape = RoundedCornerShape(percent = 5)
+
+/**
+ * Card image with rounded card corners. Always loads Scryfall's border-cropped WebP (see
+ * [ImageUrls.crop]) whatever URL is stored, so every printing looks the same everywhere.
+ */
 @Composable
 fun CardImage(url: String?, contentDescription: String?, modifier: Modifier = Modifier) {
     AsyncImage(
-        model = url,
+        model = ImageUrls.crop(url),
         contentDescription = contentDescription,
         contentScale = ContentScale.Crop,
         modifier = modifier
-            .clip(RoundedCornerShape(6))
+            .clip(CardShape)
             .background(MaterialTheme.colorScheme.surfaceVariant),
     )
 }

@@ -141,6 +141,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mtgreader.data.db.Board
 import com.mtgreader.scan.CardAnalyzer
 import com.mtgreader.scan.OcrLine
+import com.mtgreader.ui.components.AddCardSheet
 import com.mtgreader.ui.components.CardImage
 import com.mtgreader.ui.components.appViewModel
 import com.mtgreader.ui.theme.ManaColors
@@ -414,7 +415,12 @@ fun ScannerScreen(
     }
 
     if (searchOpen) {
-        SearchSheet(vm, onDismiss = { searchOpen = false; vm.query.value = "" })
+        AddCardSheet(
+            search = vm.search,
+            onAdd = { name, _ -> vm.addManual(name) },
+            onDismiss = { searchOpen = false },
+            multi = false,
+        )
     }
 }
 
@@ -464,40 +470,6 @@ private fun SuggestionRow(s: Suggestion, onPick: (String) -> Unit, onDismiss: ()
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SearchSheet(vm: ScannerViewModel, onDismiss: () -> Unit) {
-    val query by vm.query.collectAsStateWithLifecycle()
-    val results by vm.searchResults.collectAsStateWithLifecycle()
-    val focus = remember { FocusRequester() }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).imePadding()) {
-            Text("Add card by name", style = MaterialTheme.typography.titleLarge)
-            Spacer(Modifier.height(12.dp))
-            OutlinedTextField(
-                value = query,
-                onValueChange = { vm.query.value = it },
-                singleLine = true,
-                placeholder = { Text("e.g. Lightning Bolt") },
-                leadingIcon = { Icon(Icons.Default.Search, null) },
-                modifier = Modifier.fillMaxWidth().focusRequester(focus),
-            )
-            LazyColumn(Modifier.heightIn(max = 380.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
-                items(results, key = { it }) { name ->
-                    ListItem(
-                        headlineContent = { Text(name) },
-                        modifier = Modifier.clickable {
-                            vm.addManual(name)
-                            onDismiss()
-                        },
-                    )
-                }
-            }
-            Spacer(Modifier.height(16.dp))
-        }
-    }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-}
 
 @Composable
 private fun OverlayIconButton(onClick: () -> Unit, content: @Composable () -> Unit) {

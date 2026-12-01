@@ -27,7 +27,8 @@ interface CardDao {
     @Query("SELECT * FROM cards WHERE setCode = :set AND collectorNumber = :number LIMIT 1")
     suspend fun bySetAndNumber(set: String, number: String): CardEntity?
 
-    @Query("SELECT * FROM cards WHERE name = :name COLLATE NOCASE ORDER BY source DESC, releasedAt DESC LIMIT 1")
+    /** Default printing for a name: prefers regular sets over promo / The List sets (codes starting with "p"). */
+    @Query("SELECT * FROM cards WHERE name = :name COLLATE NOCASE ORDER BY source DESC, (setCode LIKE 'p%') ASC, releasedAt DESC LIMIT 1")
     suspend fun latestByName(name: String): CardEntity?
 
     @Query("SELECT * FROM cards WHERE name = :name COLLATE NOCASE AND source = 1 ORDER BY releasedAt DESC")

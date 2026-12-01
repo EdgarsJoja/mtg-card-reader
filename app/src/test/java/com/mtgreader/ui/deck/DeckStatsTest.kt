@@ -46,9 +46,23 @@ class DeckStatsTest {
 
     @Test fun artCropUrl() {
         assertEquals(
-            "https://cards.scryfall.io/art_crop/front/a/b/ab12.jpg?1562",
+            "https://cards.scryfall.io/art/front/a/b/ab12.webp?1562",
             ImageUrls.artCrop("https://cards.scryfall.io/normal/front/a/b/ab12.jpg?1562"),
         )
         assertEquals(null, ImageUrls.artCrop(null))
+    }
+
+    @Test fun cropUrlFromAnyStoredFormat() {
+        val expected = "https://cards.scryfall.io/crop/front/3/5/35187d28.webp?1794618311"
+        for (src in listOf(
+            "https://cards.scryfall.io/small/front/3/5/35187d28.jpg?1794618311",
+            "https://cards.scryfall.io/normal/front/3/5/35187d28.jpg?1794618311",
+            "https://cards.scryfall.io/png/front/3/5/35187d28.png?1794618311",
+            "https://cards.scryfall.io/crop/front/3/5/35187d28.webp?1794618311",
+        )) assertEquals(src, expected, ImageUrls.crop(src))
+        // back faces and URLs without a query keep their path
+        assertEquals("https://cards.scryfall.io/crop/back/3/5/x.webp", ImageUrls.crop("https://cards.scryfall.io/normal/back/3/5/x.jpg"))
+        assertEquals(null, ImageUrls.crop(""))
+        assertEquals("https://example.com/a.jpg", ImageUrls.crop("https://example.com/a.jpg"))
     }
 }

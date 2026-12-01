@@ -12,7 +12,14 @@ val ScryfallJson = Json {
 }
 
 @Serializable
-data class ImageUris(val small: String? = null, val normal: String? = null)
+data class ImageUris(
+    val small: String? = null,
+    val normal: String? = null,
+    /** Border-cropped WebP of the whole card (no corner background). */
+    val crop: String? = null,
+    /** Artwork-only WebP. */
+    val art: String? = null,
+)
 
 @Serializable
 data class Prices(val usd: String? = null, val eur: String? = null)
@@ -75,8 +82,8 @@ data class ScryfallCard(
             manaCost = mana,
             cmc = cmc,
             colors = WUBRG.filter { it in cols }.joinToString(","),
-            imageSmall = images?.small,
-            imageNormal = images?.normal,
+            imageSmall = images?.crop ?: images?.small,
+            imageNormal = images?.crop ?: images?.normal,
             priceUsd = prices.usd,
             priceEur = prices.eur,
             releasedAt = releasedAt,

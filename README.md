@@ -63,6 +63,8 @@ each count once as long as the title leaves the camera view briefly between them
 * **Draw odds:** exact hypergeometric probabilities, on the play or on the draw — lands in the opening hand
   (keepable / too few / flood), chance to hit each land drop T1–T6 (flagged when low), odds of drawing a specific
   card (in the card viewer) or any card of a section (tap the section header).
+* **Add by name (no camera):** "Add card" button on a deck, or "New deck" on the deck list. Type a name
+  (offline-capable search), then +1 / +4 to main or side; the sheet stays open for the next card, with Undo.
 * **Organize decks:** search deck names and the cards inside decks, sort by recent / name / value / size,
   free-form tags with filter chips.
 * **Themes:** Settings → Appearance. *Default* (wallpaper colors on Android 12+) or one of five mana themes —

@@ -11,6 +11,9 @@ import com.mtgreader.data.db.Board
 import com.mtgreader.data.db.CardEntity
 import com.mtgreader.data.db.DeckEntryEntity
 import com.mtgreader.decks.FormatResult
+import com.mtgreader.scan.Detection
+import com.mtgreader.ui.components.AddedNotice
+import com.mtgreader.ui.components.CardSearch
 import com.mtgreader.decks.LegalityChecker
 import com.mtgreader.export.DeckExporter
 import com.mtgreader.export.ExportFormat
@@ -84,6 +87,51 @@ class DeckViewModel(private val c: AppContainer, val deckId: Long) : ViewModel()
 
     val tags: StateFlow<List<String>> = c.decks.tags(deckId).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val allTags: StateFlow<List<String>> = c.decks.allTags().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // ---------------------------------------------------------------- add by name
+
+    val search = CardSearch(viewModelScope, c.cards)
+    val addBoard = MutableStateFlow(Board.MAIN)
+
+    private data class LastAdd(val entryId: Long, val copies: Int)
+    private var lastAdd: LastAdd? = null
+    private val _notice = MutableStateFlow<AddedNotice?>(null)
+    val notice: StateFlow<AddedNotice?> = _notice
+
+    /** Resolves the default printing for [name] (offline data or Scryfall) and adds [copies]. */
+    fun addByName(name: String, copies: Int) = viewModelScope.launch {
+        val board = addBoard.value
+        val card = runCatching { c.cards.resolve(Detection(name, 1.0)) }.getOrNull()
+        if (card == null) {
+            lastAdd = null
+            _notice.value = AddedNotice("Couldn't look up \"$name\" — check connection or offline data", canUndo = false, isError = true)
+            return@launch
+        }
+        val entryId = c.decks.addCard(deckId, card, board, copies)
+        lastAdd = LastAdd(entryId, copies)
+        val where = if (board == Board.SIDE) " to sideboard" else ""
+        _notice.value = AddedNotice("Added ${copies}× ${card.name}$where")
+    }
+
+    fun undoAdd() {
+        val last = lastAdd ?: return
+        lastAdd = null
+        _notice.value = null
+        viewModelScope.launch { c.decks.adjust(last.entryId, -last.copies) }
+    }
+
+    fun clearNotice() {
+        lastAdd = null
+        _notice.value = null
+    }
+
+    /** Copies of [name] already in the deck (both boards). */
+    fun copiesOf(name: String): Int = state.value.ordered.filter { it.name.equals(name, ignoreCase = true) }.sumOf { it.quantity }
+
+    /** Deletes the deck if it has no cards (a "New deck" left empty). */
+    fun deleteIfEmpty() {
+        c.appScope.launch { c.decks.deleteIfEmpty(deckId) }
+    }
 
     fun setTags(tags: Collection<String>) = viewModelScope.launch { c.decks.setTags(deckId, tags) }
 

@@ -14,6 +14,7 @@ import com.mtgreader.scan.LightingSample
 import com.mtgreader.scan.OcrLine
 import com.mtgreader.scan.ScanSession
 import com.mtgreader.scan.TextRegionExtractor
+import com.mtgreader.ui.components.CardSearch
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -84,12 +85,8 @@ class ScannerViewModel(private val c: AppContainer, initialDeckId: Long) : ViewM
     private val _events = MutableSharedFlow<ScanEvent>(extraBufferCapacity = 16)
     val events: SharedFlow<ScanEvent> = _events
 
-    /** Manual search query and its results. */
-    val query = MutableStateFlow("")
-    val searchResults: StateFlow<List<String>> = query
-        .debounce(150)
-        .mapLatest { q -> if (q.trim().length < 2) emptyList() else c.cards.searchNames(q.trim()) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    /** Manual add-by-name search. */
+    val search = CardSearch(viewModelScope, c.cards)
 
     private val session = ScanSession()
     private val lightingFilter = LightingFilter()

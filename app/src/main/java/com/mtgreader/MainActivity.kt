@@ -60,6 +60,7 @@ private fun AppNavigation() {
             DecksScreen(
                 onOpenDeck = { nav.navigate("deck/$it") },
                 onNewScan = { nav.navigate("scan/0") },
+                onNewDeck = { nav.navigate("deck/$it?add=true") },
                 onSettings = { nav.navigate("settings") },
             )
         }
@@ -78,9 +79,20 @@ private fun AppNavigation() {
                 onOpenSettings = { nav.navigate("settings") },
             )
         }
-        composable("deck/{deckId}", arguments = listOf(navArgument("deckId") { type = NavType.LongType })) { entry ->
+        composable(
+            "deck/{deckId}?add={add}",
+            arguments = listOf(
+                navArgument("deckId") { type = NavType.LongType },
+                navArgument("add") { type = NavType.BoolType; defaultValue = false },
+            ),
+        ) { entry ->
             val deckId = entry.arguments?.getLong("deckId") ?: 0L
-            DeckScreen(deckId = deckId, onBack = { nav.popBackStack() }, onScanMore = { nav.navigate("scan/$deckId") })
+            DeckScreen(
+                deckId = deckId,
+                openAdd = entry.arguments?.getBoolean("add") ?: false,
+                onBack = { nav.popBackStack() },
+                onScanMore = { nav.navigate("scan/$deckId") },
+            )
         }
         composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }) }
     }
