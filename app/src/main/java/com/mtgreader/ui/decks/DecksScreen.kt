@@ -48,7 +48,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import com.mtgreader.data.DeckRepository
 import com.mtgreader.data.db.DeckSummary
 import com.mtgreader.ui.components.ColorPips
 import com.mtgreader.ui.components.appViewModel
@@ -56,10 +55,72 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.text.DateFormat
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.automirrored.filled.Label
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Surface
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
+import com.mtgreader.AppContainer
+import com.mtgreader.data.DeckSort
+import com.mtgreader.data.db.DeckCardHit
+import com.mtgreader.ui.components.TagEditorDialog
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import java.util.Locale
 import java.util.Date
 
-class DecksViewModel(private val decks: DeckRepository) : ViewModel() {
-    val summaries = decks.summaries().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+@OptIn(kotlinx.coroutines.FlowPreview::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+class DecksViewModel(private val c: AppContainer) : ViewModel() {
+    private val decks = c.decks
+    val query = MutableStateFlow("")
+    val selectedTags = MutableStateFlow<Set<String>>(emptySet())
+    val sort: StateFlow<DeckSort> = c.settings.settings.map { it.deckSort }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DeckSort.RECENT)
+    val allTags: StateFlow<List<String>> = decks.allTags().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** Total number of decks (null while loading), independent of filters. */
+    val total: StateFlow<Int?> = decks.summaries().map { it.size }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val visible: StateFlow<List<DeckSummary>> = combine(decks.summaries(), query, selectedTags, sort) { list, q, tags, order ->
+        list.asSequence()
+            .filter { q.isBlank() || it.name.contains(q.trim(), ignoreCase = true) }
+            .filter { d -> tags.isEmpty() || d.tagList.any { t -> tags.any { it.equals(t, ignoreCase = true) } } }
+            .sortedWith(
+                when (order) {
+                    DeckSort.RECENT -> compareByDescending<DeckSummary> { it.updatedAt }
+                    DeckSort.NAME -> compareBy<DeckSummary, String>(String.CASE_INSENSITIVE_ORDER) { it.name }
+                    DeckSort.VALUE -> compareByDescending<DeckSummary> { it.valueUsd }
+                    DeckSort.SIZE -> compareByDescending<DeckSummary> { it.cardCount }
+                },
+            )
+            .toList()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** Decks containing cards whose name matches the query. */
+    val cardHits: StateFlow<List<DeckCardHit>> = query.debounce(200).flatMapLatest { q ->
+        if (q.trim().length < 2) flowOf(emptyList()) else decks.cardHits(q.trim())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun toggleTag(tag: String) = selectedTags.update { if (tag in it) it - tag else it + tag }
+    fun setSort(s: DeckSort) = viewModelScope.launch { c.settings.setDeckSort(s) }
+    fun setTags(id: Long, tags: List<String>) = viewModelScope.launch { decks.setTags(id, tags) }
     fun delete(id: Long) = viewModelScope.launch { decks.delete(id) }
     fun rename(id: Long, name: String) = viewModelScope.launch { decks.rename(id, name) }
 }
@@ -67,8 +128,16 @@ class DecksViewModel(private val decks: DeckRepository) : ViewModel() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DecksScreen(onOpenDeck: (Long) -> Unit, onNewScan: () -> Unit, onSettings: () -> Unit) {
-    val vm = appViewModel { DecksViewModel(it.decks) }
-    val decks by vm.summaries.collectAsStateWithLifecycle()
+    val vm = appViewModel { DecksViewModel(it) }
+    val total by vm.total.collectAsStateWithLifecycle()
+    val decks by vm.visible.collectAsStateWithLifecycle()
+    val query by vm.query.collectAsStateWithLifecycle()
+    val selectedTags by vm.selectedTags.collectAsStateWithLifecycle()
+    val allTags by vm.allTags.collectAsStateWithLifecycle()
+    val sort by vm.sort.collectAsStateWithLifecycle()
+    val hits by vm.cardHits.collectAsStateWithLifecycle()
+    var tagging by remember { mutableStateOf<DeckSummary?>(null) }
+    var sortMenu by remember { mutableStateOf(false) }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     var renaming by remember { mutableStateOf<DeckSummary?>(null) }
     var deleting by remember { mutableStateOf<DeckSummary?>(null) }
@@ -92,19 +161,100 @@ fun DecksScreen(onOpenDeck: (Long) -> Unit, onNewScan: () -> Unit, onSettings: (
             )
         },
     ) { padding ->
-        val list = decks
-        when {
-            list == null -> Unit
-            list.isEmpty() -> EmptyState(Modifier.padding(padding))
+        when (total) {
+            null -> Unit
+            0 -> EmptyState(Modifier.padding(padding))
             else -> LazyColumn(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding(), bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                items(list, key = { it.id }) { deck ->
-                    DeckCard(deck, onClick = { onOpenDeck(deck.id) }, onRename = { renaming = deck }, onDelete = { deleting = deck })
+                item(key = "search") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextField(
+                            value = query,
+                            onValueChange = { vm.query.value = it },
+                            placeholder = { Text("Search decks or cards") },
+                            leadingIcon = { Icon(Icons.Default.Search, null) },
+                            trailingIcon = {
+                                if (query.isNotEmpty()) IconButton(onClick = { vm.query.value = "" }) { Icon(Icons.Default.Close, "Clear") }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(28.dp),
+                            colors = TextFieldDefaults.colors(
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent,
+                            ),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Box {
+                            IconButton(onClick = { sortMenu = true }) { Icon(Icons.AutoMirrored.Filled.Sort, "Sort: ${sort.label}") }
+                            DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                                DeckSort.entries.forEach { s ->
+                                    DropdownMenuItem(
+                                        text = { Text(s.label) },
+                                        leadingIcon = { if (s == sort) Icon(Icons.Default.Check, null) },
+                                        onClick = { sortMenu = false; vm.setSort(s) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (allTags.isNotEmpty()) {
+                    item(key = "tags") {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            allTags.forEach { tag ->
+                                FilterChip(selected = tag in selectedTags, onClick = { vm.toggleTag(tag) }, label = { Text("#$tag") })
+                            }
+                        }
+                    }
+                }
+                if (hits.isNotEmpty()) {
+                    item(key = "hits-header") {
+                        Text("Cards matching \"${query.trim()}\"", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    items(hits, key = { "hit-${it.deckId}-${it.cardName}" }) { hit ->
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onOpenDeck(hit.deckId) }.padding(vertical = 6.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Outlined.Style, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.width(10.dp))
+                            Text("${hit.quantity}× ${hit.cardName}", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(hit.deckName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        }
+                    }
+                    item(key = "decks-header") {
+                        Text("Decks", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
+                    }
+                }
+                if (decks.isEmpty() && hits.isEmpty()) {
+                    item(key = "none") {
+                        Text(
+                            "No decks match.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth().padding(24.dp),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+                items(decks, key = { it.id }) { deck ->
+                    DeckCard(
+                        deck,
+                        onClick = { onOpenDeck(deck.id) },
+                        onRename = { renaming = deck },
+                        onTags = { tagging = deck },
+                        onDelete = { deleting = deck },
+                        modifier = Modifier.animateItem(),
+                    )
                 }
             }
         }
+    }
+
+    tagging?.let { deck ->
+        TagEditorDialog(deck.tagList, allTags, onDismiss = { tagging = null }) { vm.setTags(deck.id, it); tagging = null }
     }
 
     renaming?.let { deck ->
@@ -122,9 +272,16 @@ fun DecksScreen(onOpenDeck: (Long) -> Unit, onNewScan: () -> Unit, onSettings: (
 }
 
 @Composable
-private fun DeckCard(deck: DeckSummary, onClick: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit) {
+private fun DeckCard(
+    deck: DeckSummary,
+    onClick: () -> Unit,
+    onRename: () -> Unit,
+    onTags: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     var menu by remember { mutableStateOf(false) }
-    ElevatedCard(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+    ElevatedCard(modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Row(Modifier.padding(start = 16.dp, top = 14.dp, bottom = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(deck.name, style = MaterialTheme.typography.titleMedium)
@@ -132,16 +289,29 @@ private fun DeckCard(deck: DeckSummary, onClick: () -> Unit, onRename: () -> Uni
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ColorPips(deck.allColors.orEmpty().split(',').filter(String::isNotEmpty).toSet())
                     Text(
-                        "${deck.cardCount} cards · " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(deck.updatedAt)),
+                        "${deck.cardCount} cards · " +
+                            (if (deck.valueUsd > 0) String.format(Locale.US, "$%.2f · ", deck.valueUsd) else "") +
+                            DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(deck.updatedAt)),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+                if (deck.tagList.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        deck.tagList.take(4).forEach { tag ->
+                            Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.tertiaryContainer) {
+                                Text("#$tag", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                            }
+                        }
+                    }
                 }
             }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "More") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Rename") }, leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = { menu = false; onRename() })
+                    DropdownMenuItem(text = { Text("Tags") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.Label, null) }, onClick = { menu = false; onTags() })
                     DropdownMenuItem(text = { Text("Delete") }, leadingIcon = { Icon(Icons.Default.Delete, null) }, onClick = { menu = false; onDelete() })
                 }
             }

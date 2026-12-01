@@ -48,6 +48,7 @@ data class ScryfallCard(
     @SerialName("released_at") val releasedAt: String = "",
     val digital: Boolean = false,
     val games: List<String> = emptyList(),
+    val legalities: Map<String, String> = emptyMap(),
 ) {
     /** Paper, English, real (non-token, non-art-card) printings. */
     val isScannable: Boolean
@@ -81,10 +82,17 @@ data class ScryfallCard(
             releasedAt = releasedAt,
             source = source,
             generation = generation,
+            legalities = encodeLegalities(legalities),
         )
     }
 
     companion object {
+        /** Formats the app checks; others are dropped to keep the offline database small. */
+        val TRACKED_FORMATS = listOf("standard", "pioneer", "modern", "legacy", "vintage", "pauper", "commander")
+
+        fun encodeLegalities(map: Map<String, String>): String =
+            TRACKED_FORMATS.mapNotNull { f -> map[f]?.let { "$f:$it" } }.joinToString(",")
+
         private val WUBRG = listOf("W", "U", "B", "R", "G")
         private val EXCLUDED_LAYOUTS = setOf(
             "token", "double_faced_token", "emblem", "art_series", "vanguard", "scheme", "planar",
@@ -94,6 +102,15 @@ data class ScryfallCard(
 
 @Serializable
 data class CardList(val data: List<ScryfallCard> = emptyList(), @SerialName("has_more") val hasMore: Boolean = false)
+
+@Serializable
+data class CardIdentifier(val name: String)
+
+@Serializable
+data class CollectionRequest(val identifiers: List<CardIdentifier>)
+
+@Serializable
+data class CollectionResponse(val data: List<ScryfallCard> = emptyList())
 
 @Serializable
 data class Catalog(val data: List<String> = emptyList())

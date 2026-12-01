@@ -118,6 +118,17 @@ import com.mtgreader.ui.components.appViewModel
 import com.mtgreader.ui.decks.RenameDialog
 import kotlinx.coroutines.launch
 import java.util.Locale
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.automirrored.filled.Label
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Percent
+import androidx.compose.material.icons.filled.WarningAmber
+import com.mtgreader.decks.DrawOdds
+import com.mtgreader.decks.Format
+import com.mtgreader.decks.FormatResult
+import com.mtgreader.decks.LegalityStatus
+import com.mtgreader.ui.components.TagEditorDialog
 
 private val EdgePadding = 16.dp
 private val HeroHeight = 300.dp
@@ -130,6 +141,14 @@ fun DeckScreen(deckId: Long, onBack: () -> Unit, onScanMore: () -> Unit) {
     var viewerId by remember { mutableStateOf<Long?>(null) }
     var printingFor by remember { mutableStateOf<DeckEntryEntity?>(null) }
     val gridState = rememberLazyGridState()
+    val onPlay by vm.onPlay.collectAsStateWithLifecycle()
+
+    /** Odds of drawing at least one copy of this card (all printings in the main deck). */
+    fun oddsFor(e: DeckEntryEntity): String? {
+        if (e.board != Board.MAIN || state.main < 7) return null
+        val copies = state.ordered.filter { it.board == Board.MAIN && it.name == e.name }.sumOf { it.quantity }
+        return formatCardOdds(state.main, copies, onPlay)
+    }
 
     SharedTransitionLayout {
         AnimatedContent(
@@ -146,6 +165,7 @@ fun DeckScreen(deckId: Long, onBack: () -> Unit, onScanMore: () -> Unit) {
                     onBack = onBack,
                     onScanMore = onScanMore,
                     onOpen = { viewerId = it.id },
+                    onOpenCard = { name -> state.ordered.firstOrNull { it.name == name }?.let { viewerId = it.id } },
                 )
             } else {
                 CardViewer(
@@ -158,6 +178,9 @@ fun DeckScreen(deckId: Long, onBack: () -> Unit, onScanMore: () -> Unit) {
                     onMove = { vm.moveTo(it, if (it.board == Board.MAIN) Board.SIDE else Board.MAIN) },
                     onPrinting = { printingFor = it; vm.loadPrintings(it) },
                     onRemove = vm::remove,
+                    odds = ::oddsFor,
+                    onPlay = onPlay,
+                    onTogglePlay = { vm.onPlay.value = it },
                 )
             }
         }
@@ -176,8 +199,16 @@ private fun SharedTransitionScope.DeckContent(
     onBack: () -> Unit,
     onScanMore: () -> Unit,
     onOpen: (DeckEntryEntity) -> Unit,
+    onOpenCard: (String) -> Unit,
 ) {
     var grid by rememberSaveable { mutableStateOf(false) }
+    var editingTags by remember { mutableStateOf(false) }
+    var formatSheet by remember { mutableStateOf<FormatResult?>(null) }
+    var sectionOdds by remember { mutableStateOf<DeckSection?>(null) }
+    val formats by vm.formats.collectAsStateWithLifecycle()
+    val tags by vm.tags.collectAsStateWithLifecycle()
+    val allTags by vm.allTags.collectAsStateWithLifecycle()
+    val onPlay by vm.onPlay.collectAsStateWithLifecycle()
     var menu by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
@@ -199,7 +230,8 @@ private fun SharedTransitionScope.DeckContent(
     // Item indices of section headers, for the "jump to section" chips.
     val hasCards = state.sections.isNotEmpty()
     val headerIndex = remember(state.sections, state.stats) {
-        var idx = 1 + (if (hasCards) 2 else 1)
+        // hero, stats, formats, draw odds, jump chips
+        var idx = if (hasCards) 5 else 2
         state.sections.associate { s -> (s.title to idx).also { idx += 1 + s.entries.size } }
     }
 
@@ -213,11 +245,26 @@ private fun SharedTransitionScope.DeckContent(
             verticalArrangement = Arrangement.spacedBy(if (grid) 14.dp else 0.dp),
         ) {
             fullWidth("hero") {
-                Hero(state, Modifier.bleed(EdgePadding), onRename = { renaming = true })
+                Hero(state, tags, Modifier.bleed(EdgePadding), onRename = { renaming = true }, onEditTags = { editingTags = true })
             }
             if (hasCards) {
                 fullWidth("stats") {
                     state.stats?.let { DeckStatsCard(it, Modifier.padding(top = 4.dp)) }
+                }
+                fullWidth("formats") {
+                    FormatsRow(formats, Modifier.bleed(EdgePadding), onOpen = { formatSheet = it })
+                }
+                fullWidth("odds") {
+                    val stats = state.stats
+                    if (stats != null) {
+                        DrawOddsCard(
+                            deckSize = state.main,
+                            lands = stats.lands,
+                            maxSpellValue = stats.curve.indexOfLast { it > 0 }.coerceAtLeast(1),
+                            onPlay = onPlay,
+                            onTogglePlay = { vm.onPlay.value = it },
+                        )
+                    }
                 }
                 fullWidth("jump") {
                     Row(
@@ -250,12 +297,23 @@ private fun SharedTransitionScope.DeckContent(
             }
             state.sections.forEach { section ->
                 fullWidth("h-${section.title}") {
-                    Text(
-                        "${section.title} · ${section.count}",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(top = 18.dp, bottom = 6.dp),
-                    )
+                    val canOdds = section.title != "Sideboard" && state.main >= 7
+                    Row(
+                        Modifier.padding(top = 12.dp).clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = canOdds) { sectionOdds = section }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "${section.title} · ${section.count}",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        if (canOdds) {
+                            Spacer(Modifier.width(6.dp))
+                            Icon(Icons.Default.Percent, "Draw odds", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
                 }
                 if (grid) {
                     items(section.entries, key = { it.id }) { e ->
@@ -288,6 +346,7 @@ private fun SharedTransitionScope.DeckContent(
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("Rename") }, leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = { menu = false; renaming = true })
+                        DropdownMenuItem(text = { Text("Tags") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.Label, null) }, onClick = { menu = false; editingTags = true })
                         DropdownMenuItem(text = { Text("Delete deck") }, leadingIcon = { Icon(Icons.Default.Delete, null) }, onClick = { menu = false; deleting = true })
                     }
                 }
@@ -313,6 +372,31 @@ private fun SharedTransitionScope.DeckContent(
             dismissButton = { TextButton(onClick = { deleting = false }) { Text("Cancel") } },
         )
     }
+    if (editingTags) {
+        TagEditorDialog(tags, allTags, onDismiss = { editingTags = false }) { vm.setTags(it); editingTags = false }
+    }
+    formatSheet?.let { r ->
+        FormatSheet(r, onDismiss = { formatSheet = null }, onCard = { name -> formatSheet = null; onOpenCard(name) })
+    }
+    sectionOdds?.let { section ->
+        AlertDialog(
+            onDismissRequest = { sectionOdds = null },
+            title = { Text("Any of ${section.title}") },
+            text = {
+                Column {
+                    Text("${section.count} cards in ${state.main}, ${if (onPlay) "on the play" else "on the draw"}:")
+                    Spacer(Modifier.height(8.dp))
+                    DrawOdds.cardOdds(state.main, section.count, onPlay).forEach { (label, p) ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                            Text(if (label == "Hand") "Opening hand" else "By turn ${label.drop(1)}", Modifier.weight(1f))
+                            Text(pct(p), fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { sectionOdds = null }) { Text("Close") } },
+        )
+    }
     if (exporting) ExportSheet(vm, state.name, onDismiss = { exporting = false }, onMessage = { msg -> scope.launch { snackbar.showSnackbar(msg) } })
 }
 
@@ -328,7 +412,7 @@ private fun Modifier.bleed(horizontal: Dp) = layout { measurable, constraints ->
 }
 
 @Composable
-private fun Hero(state: DeckUiState, modifier: Modifier, onRename: () -> Unit) {
+private fun Hero(state: DeckUiState, tags: List<String>, modifier: Modifier, onRename: () -> Unit, onEditTags: () -> Unit) {
     val surface = MaterialTheme.colorScheme.surface
     Box(modifier.fillMaxWidth().height(HeroHeight)) {
         val art = ImageUrls.artCrop(state.keyCard?.imageNormal)
@@ -367,6 +451,15 @@ private fun Hero(state: DeckUiState, modifier: Modifier, onRename: () -> Unit) {
                 HeroPill("${state.main} main")
                 if (state.side > 0) HeroPill("${state.side} side")
                 if (state.priceUsd > 0) HeroPill(String.format(Locale.US, "$%.2f", state.priceUsd))
+            }
+            if (tags.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onEditTags),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    tags.forEach { TagPill(it) }
+                }
             }
             state.keyCard?.let {
                 Spacer(Modifier.height(4.dp))
@@ -570,6 +663,97 @@ private fun ExportSheet(vm: DeckViewModel, deckName: String, onDismiss: () -> Un
                 OutlinedButton(onClick = { saveLauncher.launch(DeckExporter.fileName(deckName, format)) }, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Default.SaveAlt, null); Spacer(Modifier.width(6.dp)); Text("Save to file")
                 }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun TagPill(tag: String) {
+    Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.tertiaryContainer, contentColor = MaterialTheme.colorScheme.onTertiaryContainer) {
+        Text("#$tag", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+    }
+}
+
+/** One chip per format; status is shown by icon and text, never colour alone. */
+@Composable
+private fun FormatsRow(results: List<FormatResult>?, modifier: Modifier, onOpen: (FormatResult) -> Unit) {
+    Row(
+        modifier.horizontalScroll(rememberScrollState()).padding(horizontal = EdgePadding, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (results == null) {
+            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            Text("Checking formats…", style = MaterialTheme.typography.labelMedium)
+            return@Row
+        }
+        results.forEach { r ->
+            AssistChip(
+                onClick = { onOpen(r) },
+                label = {
+                    Text(
+                        when (r.status) {
+                            LegalityStatus.LEGAL -> r.format.label
+                            LegalityStatus.ISSUES -> "${r.format.label} · ${r.issues.size}"
+                            LegalityStatus.UNKNOWN -> "${r.format.label} · ?"
+                        },
+                    )
+                },
+                leadingIcon = {
+                    when (r.status) {
+                        LegalityStatus.LEGAL -> Icon(Icons.Default.CheckCircle, "Legal", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                        LegalityStatus.ISSUES -> Icon(Icons.Default.WarningAmber, "Not legal", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
+                        LegalityStatus.UNKNOWN -> Icon(Icons.AutoMirrored.Filled.HelpOutline, "Unknown", Modifier.size(18.dp))
+                    }
+                },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FormatSheet(r: FormatResult, onDismiss: () -> Unit, onCard: (String) -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()) {
+            Text(
+                when (r.status) {
+                    LegalityStatus.LEGAL -> "Legal in ${r.format.label}"
+                    LegalityStatus.ISSUES -> "${r.format.label}: ${r.issues.size} issue" + if (r.issues.size == 1) "" else "s"
+                    LegalityStatus.UNKNOWN -> "${r.format.label}: couldn't verify every card"
+                },
+                style = MaterialTheme.typography.titleLarge,
+            )
+            Spacer(Modifier.height(12.dp))
+            r.issues.forEach { issue ->
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = issue.cardName != null) { issue.cardName?.let(onCard) }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Default.WarningAmber, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
+                    Spacer(Modifier.width(10.dp))
+                    Text(issue.message, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            if (r.unknownCards.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "No legality data for: ${r.unknownCards.joinToString()}. Connect to the internet or update offline data.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (r.format == Format.COMMANDER) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Commander color identity isn't checked yet. Main and sideboard together are treated as the 100 cards.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             Spacer(Modifier.height(24.dp))
         }

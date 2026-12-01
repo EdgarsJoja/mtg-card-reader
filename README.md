@@ -55,6 +55,16 @@ each count once as long as the title leaves the camera view briefly between them
   color donut, jump-to-section chips, list ⇄ grid ("binder") toggle with stacked copies.
   Tap a card to open the full-screen viewer: swipe between cards, tilt the phone (or long-press and drag)
   for a foil sheen, adjust quantity, move to sideboard, change printing.
+* **Scanner camera:** tap to focus, pinch or the 1×/2× button to zoom (hold the phone farther away for sharper
+  focus), and hints when it's too dark (one-tap torch) or a glare spot hides the title.
+* **Format check:** chips for Standard, Pioneer, Modern, Legacy, Vintage, Pauper and Commander on the deck screen;
+  tap one for the list of problems (banned / not legal cards, copy limits, deck & sideboard size). Legality data
+  comes from Scryfall (offline data or online lookup). Commander color identity isn't checked yet.
+* **Draw odds:** exact hypergeometric probabilities, on the play or on the draw — lands in the opening hand
+  (keepable / too few / flood), chance to hit each land drop T1–T6 (flagged when low), odds of drawing a specific
+  card (in the card viewer) or any card of a section (tap the section header).
+* **Organize decks:** search deck names and the cards inside decks, sort by recent / name / value / size,
+  free-form tags with filter chips.
 * **Themes:** Settings → Appearance. *Default* (wallpaper colors on Android 12+) or one of five mana themes —
   White, Blue, Black, Red, Green — each with light and dark variants, plus System / Light / Dark.
   Mana schemes are generated from seed colors with Material 3 tone mapping (`ui/theme/ManaPalette.kt`);

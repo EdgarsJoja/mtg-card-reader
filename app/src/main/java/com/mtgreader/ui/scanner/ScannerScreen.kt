@@ -146,6 +146,17 @@ import com.mtgreader.ui.components.appViewModel
 import com.mtgreader.ui.theme.ManaColors
 import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
+import androidx.camera.core.FocusMeteringAction
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.input.pointer.pointerInput
+import com.mtgreader.scan.LightingHint
+import com.mtgreader.scan.LightingSample
+import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
 private val SavedGreen = Color(0xFF6EE7A0)
@@ -249,13 +260,35 @@ fun ScannerScreen(
     }
 
     val scanning = state.status == ScanStatus.READY && !searchOpen
+    val camera = remember { CameraHandle() }
+    var focusPoint by remember { mutableStateOf<Offset?>(null) }
+    val focusAnim = remember { Animatable(1f) }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         val density = LocalDensity.current
         val screenW = with(density) { maxWidth.toPx() }
         val screenH = with(density) { maxHeight.toPx() }
 
-        CameraPreview(torch = state.torch, paused = !scanning, onFrame = vm::onFrame)
+        CameraPreview(torch = state.torch, paused = !scanning, handle = camera, onFrame = vm::onFrame, onLighting = vm::onLighting)
+        // Gesture layer over the preview: tap to focus, pinch to zoom.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTapGestures { p ->
+                        camera.focusAt(p.x, p.y)
+                        focusPoint = p
+                        scope.launch {
+                            focusAnim.snapTo(0f)
+                            focusAnim.animateTo(1f, tween(700))
+                        }
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, _, zoom, _ -> if (zoom != 1f) camera.zoomBy(zoom) }
+                },
+        )
+        FocusRing(focusPoint, focusAnim.value)
         CardGuide(
             flash = flash.value,
             glow = glow.value,
@@ -276,6 +309,14 @@ fun ScannerScreen(
             }
             OverlayIconButton(onClick = { searchOpen = true }) { Icon(Icons.Default.Search, "Add card by name") }
             Spacer(Modifier.width(4.dp))
+            OverlayIconButton(onClick = { camera.applyZoom(if (camera.zoom < 1.5f) 2f else 1f) }) {
+                Text(
+                    if (camera.zoom < 1.05f) "1×" else String.format(java.util.Locale.US, "%.1f×", camera.zoom).replace(".0×", "×"),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Spacer(Modifier.width(4.dp))
             OverlayIconButton(onClick = vm::toggleTorch) {
                 Icon(if (state.torch) Icons.Default.FlashOn else Icons.Default.FlashOff, "Torch")
             }
@@ -283,7 +324,11 @@ fun ScannerScreen(
 
         // Live status chip
         Box(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 64.dp), contentAlignment = Alignment.TopCenter) {
-            StatusChip(state, onRetry = vm::loadIndex, onOpenSettings = onOpenSettings, onTapReading = vm::commitNow)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                StatusChip(state, onRetry = vm::loadIndex, onOpenSettings = onOpenSettings, onTapReading = vm::commitNow)
+                Spacer(Modifier.height(6.dp))
+                LightingHintChip(state.lighting, onTorch = { if (!state.torch) vm.toggleTorch() })
+            }
         }
 
         // Bottom panel
@@ -642,8 +687,43 @@ private fun DrawScope.drawBrackets(r: Rect, color: Color, stroke: Float) {
     drawRoundRect(color.copy(alpha = 0.18f), r.topLeft, r.size, CornerRadius(c), style = Stroke(width = 1.dp.toPx()))
 }
 
+/** Lets the screen drive focus and zoom on the bound camera. */
+private class CameraHandle {
+    var camera: Camera? = null
+    var previewView: PreviewView? = null
+    var zoom by mutableFloatStateOf(1f)
+        private set
+
+    fun focusAt(x: Float, y: Float) {
+        val cam = camera ?: return
+        val view = previewView ?: return
+        val point = view.meteringPointFactory.createPoint(x, y)
+        val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
+            .setAutoCancelDuration(3, TimeUnit.SECONDS)
+            .build()
+        runCatching { cam.cameraControl.startFocusAndMetering(action) }
+    }
+
+    fun applyZoom(ratio: Float) {
+        val cam = camera ?: return
+        val state = cam.cameraInfo.zoomState.value
+        val clamped = ratio.coerceIn(state?.minZoomRatio ?: 1f, state?.maxZoomRatio ?: 1f)
+        zoom = clamped
+        cam.cameraControl.setZoomRatio(clamped)
+    }
+
+    fun zoomBy(factor: Float) = applyZoom(zoom * factor)
+    val canZoom2x: Boolean get() = (camera?.cameraInfo?.zoomState?.value?.maxZoomRatio ?: 1f) >= 2f
+}
+
 @Composable
-private fun CameraPreview(torch: Boolean, paused: Boolean, onFrame: (List<OcrLine>, Int, Int) -> Unit) {
+private fun CameraPreview(
+    torch: Boolean,
+    paused: Boolean,
+    handle: CameraHandle,
+    onFrame: (List<OcrLine>, Int, Int) -> Unit,
+    onLighting: (LightingSample) -> Unit,
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val previewView = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
@@ -651,7 +731,7 @@ private fun CameraPreview(torch: Boolean, paused: Boolean, onFrame: (List<OcrLin
     val analyzer = remember {
         // Late ML Kit callbacks after shutdown are dropped instead of throwing RejectedExecutionException.
         val safe = java.util.concurrent.Executor { r -> if (!executor.isShutdown) runCatching { executor.execute(r) } }
-        CardAnalyzer(executor = safe, onResult = onFrame)
+        CardAnalyzer(executor = safe, onLighting = onLighting, onResult = onFrame)
     }
     var camera by remember { mutableStateOf<Camera?>(null) }
 
@@ -674,11 +754,20 @@ private fun CameraPreview(torch: Boolean, paused: Boolean, onFrame: (List<OcrLin
                 .build()
                 .also { it.setAnalyzer(executor, analyzer) }
             p.unbindAll()
-            camera = p.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+            val cam = p.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+            camera = cam
+            handle.camera = cam
+            handle.previewView = previewView
+            // Start focused on the card's title band rather than whatever the camera picks.
+            previewView.post {
+                val r = GuideGeometry.rect(previewView.width.toFloat(), previewView.height.toFloat())
+                handle.focusAt(r.center.x, r.top + r.height * 0.1f)
+            }
         }, ContextCompat.getMainExecutor(context))
         onDispose {
             provider?.unbindAll()
             camera = null
+            handle.camera = null
         }
     }
     DisposableEffect(Unit) {
@@ -692,6 +781,38 @@ private fun CameraPreview(torch: Boolean, paused: Boolean, onFrame: (List<OcrLin
     }
 
     AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+}
+
+/** Expanding/fading ring where the user tapped to focus. */
+@Composable
+private fun FocusRing(point: Offset?, progress: Float) {
+    if (point == null || progress >= 1f) return
+    Canvas(Modifier.fillMaxSize()) {
+        val r = 28.dp.toPx() * (1.3f - 0.3f * progress)
+        drawCircle(Color.White.copy(alpha = 1f - progress), radius = r, center = point, style = Stroke(2.dp.toPx()))
+    }
+}
+
+/** Lighting advice under the status chip; never blocks scanning. */
+@Composable
+private fun LightingHintChip(hint: LightingHint, onTorch: () -> Unit) {
+    AnimatedVisibility(visible = hint != LightingHint.NONE, enter = fadeIn(), exit = fadeOut()) {
+        Surface(shape = RoundedCornerShape(50), color = Color(0xCC3A2A00), contentColor = Color(0xFFFFE08A)) {
+            Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(if (hint == LightingHint.DARK) Icons.Default.DarkMode else Icons.Default.WbSunny, null, Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    if (hint == LightingHint.DARK) "Too dark" else "Glare — tilt the card slightly",
+                    style = MaterialTheme.typography.labelMedium,
+                )
+                if (hint == LightingHint.DARK) {
+                    TextButton(onClick = onTorch) { Text("Turn on torch", color = Color.White) }
+                } else {
+                    Spacer(Modifier.width(8.dp).height(36.dp))
+                }
+            }
+        }
+    }
 }
 
 @Composable

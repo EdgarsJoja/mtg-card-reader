@@ -11,3 +11,5 @@ enum class AppTheme(val label: String) {
 }
 
 enum class DarkMode(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK("Dark") }
+
+enum class DeckSort(val label: String) { RECENT("Recent"), NAME("Name"), VALUE("Value"), SIZE("Size") }

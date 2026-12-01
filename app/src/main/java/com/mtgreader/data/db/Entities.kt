@@ -38,6 +38,8 @@ data class CardEntity(
     val releasedAt: String,
     val source: Int = SOURCE_CACHE,
     val generation: Int = 0,
+    /** Compact format legalities, e.g. "standard:legal,modern:banned" (empty = unknown). */
+    @ColumnInfo(defaultValue = "") val legalities: String = "",
 ) {
     companion object {
         const val SOURCE_CACHE = 0
@@ -111,10 +113,28 @@ data class DeckEntryEntity(
     }
 }
 
+@Entity(
+    tableName = "deck_tags",
+    primaryKeys = ["deckId", "tag"],
+    foreignKeys = [
+        ForeignKey(entity = DeckEntity::class, parentColumns = ["id"], childColumns = ["deckId"], onDelete = ForeignKey.CASCADE),
+    ],
+    indices = [Index("tag")],
+)
+data class DeckTagEntity(val deckId: Long, val tag: String)
+
 data class DeckSummary(
     val id: Long,
     val name: String,
     val updatedAt: Long,
     @ColumnInfo(name = "cardCount") val cardCount: Int,
     @ColumnInfo(name = "allColors") val allColors: String?,
-)
+    @ColumnInfo(name = "valueUsd") val valueUsd: Double = 0.0,
+    /** Tags joined with a unit separator (\u001F), or null. */
+    @ColumnInfo(name = "tags") val tags: String? = null,
+) {
+    val tagList: List<String> get() = tags?.split('\u001F')?.filter { it.isNotEmpty() }.orEmpty()
+}
+
+/** A deck containing a card matched by search. */
+data class DeckCardHit(val deckId: Long, val deckName: String, val cardName: String, val quantity: Int)

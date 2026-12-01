@@ -9,6 +9,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.DeserializationStrategy
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -44,6 +46,22 @@ class ScryfallClient(
             .addQueryParameter("order", "released")
             .build()
         return get(url, CardList.serializer())?.data.orEmpty()
+    }
+
+    /** Looks up to 75 cards by exact name in one request (used to fetch legalities). */
+    suspend fun collection(names: List<String>): List<ScryfallCard> = withContext(Dispatchers.IO) {
+        throttle()
+        val body = ScryfallJson.encodeToString(CollectionRequest.serializer(), CollectionRequest(names.map { CardIdentifier(it) }))
+            .toRequestBody("application/json".toMediaType())
+        val req = Request.Builder()
+            .url(base.newBuilder().addPathSegments("cards/collection").build())
+            .header("Accept", "application/json")
+            .post(body)
+            .build()
+        http.newCall(req).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("HTTP ${response.code} for cards/collection")
+            ScryfallJson.decodeFromString(CollectionResponse.serializer(), response.body!!.string()).data
+        }
     }
 
     suspend fun bulkData(type: String = "default_cards"): BulkDataItem? =

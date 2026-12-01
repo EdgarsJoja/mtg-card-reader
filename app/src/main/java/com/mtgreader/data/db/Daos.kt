@@ -8,6 +8,8 @@ import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
+data class NameLegalities(val name: String, val legalities: String?)
+
 @Dao
 interface CardDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -36,6 +38,13 @@ interface CardDao {
 
     @Query("DELETE FROM cards WHERE source = 1")
     suspend fun deleteAllBulk()
+
+    /** Legalities per card name; empty string where unknown. */
+    @Query("SELECT name, MAX(legalities) AS legalities FROM cards WHERE name IN (:names) GROUP BY name")
+    suspend fun legalities(names: List<String>): List<NameLegalities>
+
+    @Query("UPDATE cards SET legalities = :legalities WHERE name = :name")
+    suspend fun updateLegalities(name: String, legalities: String)
 }
 
 @Dao
@@ -44,12 +53,42 @@ abstract class DeckDao {
         """
         SELECT d.id, d.name, d.updatedAt,
                COALESCE(SUM(e.quantity), 0) AS cardCount,
-               GROUP_CONCAT(e.colors) AS allColors
+               GROUP_CONCAT(e.colors) AS allColors,
+               COALESCE(SUM(CAST(e.priceUsd AS REAL) * e.quantity), 0) AS valueUsd,
+               (SELECT GROUP_CONCAT(t.tag, char(31)) FROM deck_tags t WHERE t.deckId = d.id) AS tags
         FROM decks d LEFT JOIN deck_entries e ON e.deckId = d.id
         GROUP BY d.id ORDER BY d.updatedAt DESC
         """,
     )
     abstract fun observeSummaries(): Flow<List<DeckSummary>>
+
+    @Query("SELECT DISTINCT tag FROM deck_tags ORDER BY tag COLLATE NOCASE")
+    abstract fun observeAllTags(): Flow<List<String>>
+
+    @Query("SELECT tag FROM deck_tags WHERE deckId = :deckId ORDER BY tag COLLATE NOCASE")
+    abstract fun observeTags(deckId: Long): Flow<List<String>>
+
+    @Query("DELETE FROM deck_tags WHERE deckId = :deckId")
+    abstract suspend fun clearTags(deckId: Long)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    abstract suspend fun insertTags(tags: List<DeckTagEntity>)
+
+    @Transaction
+    open suspend fun setTags(deckId: Long, tags: List<String>) {
+        clearTags(deckId)
+        insertTags(tags.map { DeckTagEntity(deckId, it) })
+    }
+
+    @Query(
+        """
+        SELECT d.id AS deckId, d.name AS deckName, e.name AS cardName, SUM(e.quantity) AS quantity
+        FROM deck_entries e JOIN decks d ON d.id = e.deckId
+        WHERE e.name LIKE '%' || :query || '%'
+        GROUP BY d.id, e.name ORDER BY d.updatedAt DESC, e.name LIMIT 50
+        """,
+    )
+    abstract fun observeCardHits(query: String): Flow<List<DeckCardHit>>
 
     @Query("SELECT * FROM decks WHERE id = :id")
     abstract fun observeDeck(id: Long): Flow<DeckEntity?>

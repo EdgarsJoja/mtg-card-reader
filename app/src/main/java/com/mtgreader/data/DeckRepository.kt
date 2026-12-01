@@ -16,6 +16,16 @@ class DeckRepository(private val dao: DeckDao) {
     fun entries(deckId: Long) = dao.observeEntries(deckId)
     fun count(deckId: Long) = dao.observeCount(deckId)
 
+    fun tags(deckId: Long) = dao.observeTags(deckId)
+    fun allTags() = dao.observeAllTags()
+    fun cardHits(query: String) = dao.observeCardHits(query)
+
+    /** Replaces a deck's tags; trims and de-duplicates case-insensitively. */
+    suspend fun setTags(deckId: Long, tags: Collection<String>) {
+        val clean = tags.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
+        dao.setTags(deckId, clean)
+    }
+
     suspend fun entriesOnce(deckId: Long) = dao.entries(deckId)
     suspend fun deckOnce(id: Long) = dao.deck(id)
 

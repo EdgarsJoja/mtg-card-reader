@@ -3,7 +3,9 @@ package com.mtgreader.data
 import android.util.Log
 import com.mtgreader.data.db.CardDao
 import com.mtgreader.data.db.CardEntity
+import com.mtgreader.data.scryfall.ScryfallCard
 import com.mtgreader.data.scryfall.ScryfallClient
+import com.mtgreader.decks.LegalityChecker
 import com.mtgreader.data.scryfall.ScryfallJson
 import com.mtgreader.scan.Detection
 import com.mtgreader.scan.NameIndex
@@ -108,6 +110,35 @@ class CardRepository(
         return withContext(Dispatchers.Default) {
             idx.candidates(raw, limit + 1).map { it.name }.filter { !it.equals(saved, ignoreCase = true) }.take(limit)
         }
+    }
+
+    /**
+     * Format legalities per card name. Read from the local cards table; names without data (cards
+     * cached before legalities were stored) are fetched from Scryfall in batches of 75 when online.
+     * Names still unknown are simply missing from the result.
+     */
+    suspend fun legalities(names: Collection<String>): Map<String, Map<String, String>> {
+        if (names.isEmpty()) return emptyMap()
+        val result = HashMap<String, Map<String, String>>()
+        cardDao.legalities(names.toList()).forEach { row ->
+            val parsed = LegalityChecker.parse(row.legalities)
+            if (parsed.isNotEmpty()) result[row.name] = parsed
+        }
+        val missing = names.filter { it !in result }
+        for (chunk in missing.chunked(75)) {
+            try {
+                for (card in scryfall.collection(chunk)) {
+                    val encoded = ScryfallCard.encodeLegalities(card.legalities)
+                    if (encoded.isEmpty()) continue
+                    cardDao.updateLegalities(card.name, encoded)
+                    result[card.name] = LegalityChecker.parse(encoded)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Legality lookup failed", e)
+                break
+            }
+        }
+        return result
     }
 
     /** All printings of a card for the "change printing" picker. */

@@ -7,6 +7,10 @@ import com.mtgreader.AppContainer
 import com.mtgreader.data.db.Board
 import com.mtgreader.data.db.CardEntity
 import com.mtgreader.scan.Detection
+import com.mtgreader.scan.Lighting
+import com.mtgreader.scan.LightingFilter
+import com.mtgreader.scan.LightingHint
+import com.mtgreader.scan.LightingSample
 import com.mtgreader.scan.OcrLine
 import com.mtgreader.scan.ScanSession
 import com.mtgreader.scan.TextRegionExtractor
@@ -59,6 +63,8 @@ data class ScannerUiState(
     val board: Board = Board.MAIN,
     val torch: Boolean = false,
     val sound: Boolean = true,
+    /** Persistent "too dark" / "glare" hint, NONE when lighting is fine. */
+    val lighting: LightingHint = LightingHint.NONE,
     val haptics: Boolean = true,
 )
 
@@ -86,6 +92,7 @@ class ScannerViewModel(private val c: AppContainer, initialDeckId: Long) : ViewM
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val session = ScanSession()
+    private val lightingFilter = LightingFilter()
     @Volatile private var extractor: TextRegionExtractor? = null
     private val commits = Channel<Pair<Detection, Board>>(Channel.UNLIMITED)
     private val undoStack = ArrayDeque<RecentScan>()
@@ -141,6 +148,14 @@ class ScannerViewModel(private val c: AppContainer, initialDeckId: Long) : ViewM
             _state.update { it.copy(liveName = live, liveSaved = saved, liveVotes = votes, votesNeeded = needed) }
         }
         if (committed != null) commit(committed)
+    }
+
+    /** Called on the analysis thread with each frame's brightness. */
+    fun onLighting(sample: LightingSample) {
+        val hint = synchronized(lightingFilter) { lightingFilter.update(Lighting.classify(sample)) }
+        // With the torch on, a dark scene is the best we can do; don't nag.
+        val shown = if (hint == LightingHint.DARK && _state.value.torch) LightingHint.NONE else hint
+        if (shown != _state.value.lighting) _state.update { it.copy(lighting = shown) }
     }
 
     /** Saves the card currently being read without waiting for the vote (tap on the status chip). */
@@ -249,7 +264,7 @@ class ScannerViewModel(private val c: AppContainer, initialDeckId: Long) : ViewM
     }
 
     fun setBoard(board: Board) = _state.update { it.copy(board = board) }
-    fun toggleTorch() = _state.update { it.copy(torch = !it.torch) }
+    fun toggleTorch() = _state.update { it.copy(torch = !it.torch, lighting = if (!it.torch && it.lighting == LightingHint.DARK) LightingHint.NONE else it.lighting) }
 
     override fun onCleared() {
         commits.close()

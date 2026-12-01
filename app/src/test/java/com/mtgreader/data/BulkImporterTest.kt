@@ -20,6 +20,7 @@ class BulkImporterTest {
         assertEquals("R", bolt.colors)
         assertEquals(CardEntity.SOURCE_BULK, bolt.source)
         assertEquals(7, bolt.generation)
+        assertEquals("standard:not_legal,modern:legal,vintage:legal", bolt.legalities)
         val delver = imported[1]
         assertEquals("https://img/delver-front-small.jpg", delver.imageSmall)
         assertEquals("{U}", delver.manaCost)

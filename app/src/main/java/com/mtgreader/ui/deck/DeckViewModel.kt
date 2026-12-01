@@ -10,6 +10,8 @@ import com.mtgreader.AppContainer
 import com.mtgreader.data.db.Board
 import com.mtgreader.data.db.CardEntity
 import com.mtgreader.data.db.DeckEntryEntity
+import com.mtgreader.decks.FormatResult
+import com.mtgreader.decks.LegalityChecker
 import com.mtgreader.export.DeckExporter
 import com.mtgreader.export.ExportFormat
 import kotlinx.coroutines.Dispatchers
@@ -17,6 +19,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -43,6 +47,7 @@ data class DeckUiState(
     val colors: Set<String> = emptySet(),
 )
 
+@OptIn(kotlinx.coroutines.FlowPreview::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class DeckViewModel(private val c: AppContainer, val deckId: Long) : ViewModel() {
 
     val state: StateFlow<DeckUiState> = combine(c.decks.deck(deckId), c.decks.entries(deckId)) { deck, entries ->
@@ -64,6 +69,23 @@ class DeckViewModel(private val c: AppContainer, val deckId: Long) : ViewModel()
 
     val exportFormat = c.settings.settings.map { it.exportFormat }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ExportFormat.CSV)
+
+    /** Draw odds are shown "on the play" (true) or "on the draw". */
+    val onPlay = MutableStateFlow(true)
+
+    /** Format checks; null while loading. Re-run when the deck's cards change. */
+    val formats: StateFlow<List<FormatResult>?> = c.decks.entries(deckId)
+        .debounce(400)
+        .mapLatest { entries ->
+            val legal = c.cards.legalities(entries.map { it.name }.toSet())
+            LegalityChecker.checkAll(entries, legal)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val tags: StateFlow<List<String>> = c.decks.tags(deckId).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val allTags: StateFlow<List<String>> = c.decks.allTags().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun setTags(tags: Collection<String>) = viewModelScope.launch { c.decks.setTags(deckId, tags) }
 
     private val _printings = MutableStateFlow<List<CardEntity>?>(null)
     val printings: StateFlow<List<CardEntity>?> = _printings

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Percent
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.SwapVert
@@ -43,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -94,6 +97,10 @@ fun SharedTransitionScope.CardViewer(
     onMove: (DeckEntryEntity) -> Unit,
     onPrinting: (DeckEntryEntity) -> Unit,
     onRemove: (DeckEntryEntity) -> Unit,
+    /** "40% in hand · 47% T2 …" for main-deck cards, or null. */
+    odds: (DeckEntryEntity) -> String? = { null },
+    onPlay: Boolean = true,
+    onTogglePlay: (Boolean) -> Unit = {},
 ) {
     val pager = rememberPagerState(initialPage = startIndex.coerceIn(0, (entries.size - 1).coerceAtLeast(0))) { entries.size }
     val current = entries.getOrNull(pager.currentPage)
@@ -143,7 +150,22 @@ fun SharedTransitionScope.CardViewer(
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                    Spacer(Modifier.height(12.dp))
+                    odds(e)?.let { line ->
+                        Spacer(Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Percent, null, Modifier.size(14.dp), tint = Color.White.copy(alpha = 0.7f))
+                            Spacer(Modifier.width(4.dp))
+                            Text(line, color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium)
+                        }
+                        TextButton(onClick = { onTogglePlay(!onPlay) }) {
+                            Text(
+                                (if (onPlay) "On the play" else "On the draw") + " · switch",
+                                color = Color.White.copy(alpha = 0.7f),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilledTonalIconButton(onClick = { onMinus(e) }) { Icon(Icons.Default.Remove, "Remove one") }
                         Text("${e.quantity}×", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)

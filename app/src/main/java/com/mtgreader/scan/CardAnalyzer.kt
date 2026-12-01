@@ -19,6 +19,8 @@ class CardAnalyzer(
     /** Executor for result callbacks; use the analysis executor so frames are handled serially off the main thread. */
     private val executor: Executor,
     private val minIntervalMs: Long = 90,
+    /** Brightness/glare of each analysed frame, reported on the analysis thread before OCR. */
+    private val onLighting: (LightingSample) -> Unit = {},
     private val onResult: (lines: List<OcrLine>, width: Int, height: Int) -> Unit,
 ) : ImageAnalysis.Analyzer {
 
@@ -35,6 +37,11 @@ class CardAnalyzer(
             return
         }
         lastRun = now
+        runCatching {
+            val plane = proxy.planes[0]
+            val buf = plane.buffer
+            onLighting(Lighting.evaluate(buf.limit(), proxy.width, proxy.height, plane.rowStride) { buf.get(it).toInt() and 0xFF })
+        }
         val rotation = proxy.imageInfo.rotationDegrees
         val upright = rotation == 90 || rotation == 270
         val width = if (upright) proxy.height else proxy.width
