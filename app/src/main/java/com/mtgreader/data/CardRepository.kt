@@ -86,6 +86,30 @@ class CardRepository(
         return fetch { scryfall.cardNamed(detection.name) }
     }
 
+    /**
+     * Type-ahead for manually adding a card. The local name index answers instantly (and offline);
+     * Scryfall autocomplete is only consulted when the index has nothing.
+     */
+    suspend fun searchNames(query: String): List<String> {
+        if (query.isBlank()) return emptyList()
+        val local = nameIndex()?.let { idx -> withContext(Dispatchers.Default) { idx.search(query) } }.orEmpty()
+        if (local.isNotEmpty() || hasOfflineData()) return local
+        return try {
+            scryfall.autocomplete(query)
+        } catch (e: Exception) {
+            Log.w(TAG, "Autocomplete failed", e)
+            emptyList()
+        }
+    }
+
+    /** Alternative names for an uncertain OCR read, excluding the name that was saved. */
+    suspend fun alternatives(raw: String, saved: String, limit: Int = 2): List<String> {
+        val idx = nameIndex() ?: return emptyList()
+        return withContext(Dispatchers.Default) {
+            idx.candidates(raw, limit + 1).map { it.name }.filter { !it.equals(saved, ignoreCase = true) }.take(limit)
+        }
+    }
+
     /** All printings of a card for the "change printing" picker. */
     suspend fun printings(name: String): List<CardEntity> {
         val local = cardDao.bulkPrintings(name)

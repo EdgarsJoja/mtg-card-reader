@@ -12,6 +12,8 @@ data class Detection(
     val score: Double,
     val setCode: String? = null,
     val collectorNumber: String? = null,
+    /** The OCR text the name was matched from (for "Did you mean…?" suggestions). */
+    val raw: String = name,
 )
 
 /**
@@ -48,7 +50,7 @@ class TextRegionExtractor(private val index: NameIndex, var threshold: Double = 
 
         val below = lines.filter { it.top > titleLine.bottom }
         val (set, number) = readSetAndNumber(below)
-        return Detection(match.name, match.score, set, number)
+        return Detection(match.name, match.score, set, number, titleLine.text)
     }
 
     private fun isTitleLike(text: String): Boolean {

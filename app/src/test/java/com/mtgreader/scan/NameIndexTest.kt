@@ -51,4 +51,20 @@ class NameIndexTest {
         assertEquals("Lightning Helix", m?.name)
         assertTrue(m!!.score < 1.0)
     }
+
+    @Test fun candidatesAreRankedAndDistinct() {
+        val c = index.candidates("Lightning Helx", 3)
+        assertEquals("Lightning Helix", c.first().name)
+        assertTrue(c.map { it.name }.contains("Lightning Bolt"))
+        assertEquals(c.size, c.map { it.name }.distinct().size)
+        assertTrue(c.zipWithNext().all { (a, b) -> a.score >= b.score })
+    }
+
+    @Test fun searchRanksPrefixThenWordThenFuzzy() {
+        assertEquals(listOf("Lightning Bolt", "Lightning Helix", "Emeritus of Conflict // Lightning Bolt"), index.search("light", 5))
+        assertEquals("Llanowar", index.search("llan").first())
+        assertEquals(listOf("Fire // Ice"), index.search("ice", 5).take(1))
+        assertTrue(index.search("x").isEmpty())
+        assertEquals("Counterspell", index.search("countrspell", 3).firstOrNull())
+    }
 }

@@ -1,8 +1,35 @@
 package com.mtgreader.ui.settings
 
 import android.Manifest
-import android.content.Context
 import android.os.Build
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.BrightnessAuto
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DarkMode as DarkModeIcon
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import com.mtgreader.data.AppTheme
+import com.mtgreader.data.DarkMode
+import com.mtgreader.ui.theme.ManaPalette
+import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -76,6 +103,8 @@ class SettingsViewModel(private val c: AppContainer, context: Context) : ViewMod
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DownloadState(false, 0, null))
 
+    fun setTheme(t: AppTheme) = viewModelScope.launch { c.settings.setTheme(t) }
+    fun setDarkMode(m: DarkMode) = viewModelScope.launch { c.settings.setDarkMode(m) }
     fun setSensitivity(s: Sensitivity) = viewModelScope.launch { c.settings.setSensitivity(s) }
     fun setSound(on: Boolean) = viewModelScope.launch { c.settings.setSound(on) }
     fun setHaptics(on: Boolean) = viewModelScope.launch { c.settings.setHaptics(on) }
@@ -117,6 +146,8 @@ fun SettingsScreen(onBack: () -> Unit) {
         },
     ) { padding ->
         Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            AppearanceCard(s.theme, s.darkMode, onTheme = vm::setTheme, onDarkMode = vm::setDarkMode)
+
             ElevatedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
                     Text("Offline card data", style = MaterialTheme.typography.titleMedium)
@@ -213,3 +244,102 @@ fun SettingsScreen(onBack: () -> Unit) {
     }
 }
 
+
+@Composable
+private fun AppearanceCard(theme: AppTheme, darkMode: DarkMode, onTheme: (AppTheme) -> Unit, onDarkMode: (DarkMode) -> Unit) {
+    ElevatedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(vertical = 16.dp)) {
+            Text("Appearance", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp))
+            Spacer(Modifier.height(12.dp))
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                AppTheme.entries.forEach { t ->
+                    ThemeSwatch(t, selected = t == theme, onClick = { onTheme(t) })
+                }
+            }
+            if (theme == AppTheme.DEFAULT) {
+                Text(
+                    "Uses your wallpaper colors on Android 12+",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                DarkMode.entries.forEachIndexed { i, m ->
+                    SegmentedButton(
+                        selected = darkMode == m,
+                        onClick = { onDarkMode(m) },
+                        shape = SegmentedButtonDefaults.itemShape(i, DarkMode.entries.size),
+                        icon = {},
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                when (m) {
+                                    DarkMode.SYSTEM -> Icons.Default.BrightnessAuto
+                                    DarkMode.LIGHT -> Icons.Default.LightMode
+                                    DarkMode.DARK -> Icons.Default.DarkModeIcon
+                                },
+                                null,
+                                Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(m.label)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Round swatch split diagonally into the theme's primary and primary-container colours. */
+@Composable
+private fun ThemeSwatch(theme: AppTheme, selected: Boolean, onClick: () -> Unit) {
+    val context = LocalContext.current
+    val (main, container) = remember(theme) {
+        ManaPalette.swatch(theme)?.let { (p, c) -> Color(p) to Color(c) }
+            ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                dynamicLightColorScheme(context).let { it.primary to it.primaryContainer }
+            } else {
+                Color(0xFF5B3FA8) to Color(0xFFE8DDFF)
+            }
+    }
+    val ring = MaterialTheme.colorScheme.primary
+    val ringWidth by animateDpAsState(if (selected) 3.dp else 0.dp, label = "ring")
+    Column(
+        Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 4.dp)
+            .semantics { this.selected = selected },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.size(60.dp), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.size(60.dp)) {
+                val inset = 5.dp.toPx()
+                val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
+                drawArc(main, 135f, 180f, useCenter = true, topLeft = Offset(inset, inset), size = arcSize)
+                drawArc(container, -45f, 180f, useCenter = true, topLeft = Offset(inset, inset), size = arcSize)
+                if (ringWidth > 0.dp) drawCircle(ring, radius = size.minDimension / 2 - ringWidth.toPx() / 2, style = Stroke(ringWidth.toPx()))
+            }
+            if (selected) {
+                Box(
+                    Modifier.size(22.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            theme.label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+        )
+    }
+}

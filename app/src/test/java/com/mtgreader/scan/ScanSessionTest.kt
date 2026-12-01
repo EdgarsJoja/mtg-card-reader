@@ -42,16 +42,36 @@ class ScanSessionTest {
         assertEquals(listOf("Lightning Bolt", "Shock"), run(s, listOf(bolt, bolt, bolt, shock, shock, shock)))
     }
 
-    @Test fun flickeringCandidateNeverCommits() {
+    @Test fun alternatingMisreadsNeverCommit() {
         val s = ScanSession(Sensitivity.BALANCED)
-        assertEquals(emptyList<String>(), run(s, listOf(bolt, shock, bolt, shock, bolt, null, bolt, bolt)))
+        assertEquals(emptyList<String>(), run(s, listOf(bolt, shock, bolt, shock, bolt, shock, bolt, shock)))
+    }
+
+    @Test fun missesAreTolerated() {
+        val s = ScanSession(Sensitivity.BALANCED)
+        assertEquals(listOf("Lightning Bolt"), run(s, listOf(bolt, null, bolt, null, bolt, bolt, null, bolt)))
+    }
+
+    @Test fun progressReportsVotes() {
+        val s = ScanSession(Sensitivity.BALANCED)
+        run(s, listOf(bolt, null, bolt))
+        assertEquals("Lightning Bolt" to 2, s.progress())
+        assertEquals("Lightning Bolt", s.leading()?.name)
+    }
+
+    @Test fun manualLockPreventsAutoRecount() {
+        val s = ScanSession(Sensitivity.BALANCED)
+        run(s, listOf(bolt, bolt))
+        s.lock("Lightning Bolt")
+        assertEquals(emptyList<String>(), run(s, List(10) { bolt }))
     }
 
     @Test fun keepsSetInfoSeenInAnyStableFrame() {
         val s = ScanSession(Sensitivity.BALANCED)
         s.onFrame(bolt.copy(setCode = "m10", collectorNumber = "146"), 0)
-        s.onFrame(bolt, 100)
-        val c = s.onFrame(bolt, 200)
+        s.onFrame(null, 100)
+        s.onFrame(bolt, 200)
+        val c = s.onFrame(bolt, 300)
         assertNotNull(c)
         assertEquals("m10", c!!.setCode)
         assertEquals("146", c.collectorNumber)

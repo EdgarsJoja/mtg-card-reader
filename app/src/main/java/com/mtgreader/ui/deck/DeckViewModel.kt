@@ -36,15 +36,25 @@ data class DeckUiState(
     val side: Int = 0,
     val priceUsd: Double = 0.0,
     val loaded: Boolean = false,
+    val stats: DeckStats? = null,
+    val keyCard: DeckEntryEntity? = null,
+    /** All entries in display order (sections flattened), used by the card viewer pager. */
+    val ordered: List<DeckEntryEntity> = emptyList(),
+    val colors: Set<String> = emptySet(),
 )
 
 class DeckViewModel(private val c: AppContainer, val deckId: Long) : ViewModel() {
 
     val state: StateFlow<DeckUiState> = combine(c.decks.deck(deckId), c.decks.entries(deckId)) { deck, entries ->
+        val sections = sections(entries)
         DeckUiState(
             name = deck?.name.orEmpty(),
             createdAt = deck?.createdAt ?: 0,
-            sections = sections(entries),
+            sections = sections,
+            stats = DeckStats.of(entries),
+            keyCard = DeckStats.keyCard(entries),
+            ordered = sections.flatMap { it.entries },
+            colors = entries.flatMap { it.colors.split(',') }.filter { it.isNotEmpty() }.toSet(),
             main = entries.filter { it.board == Board.MAIN }.sumOf { it.quantity },
             side = entries.filter { it.board == Board.SIDE }.sumOf { it.quantity },
             priceUsd = entries.sumOf { (it.priceUsd?.toDoubleOrNull() ?: 0.0) * it.quantity },

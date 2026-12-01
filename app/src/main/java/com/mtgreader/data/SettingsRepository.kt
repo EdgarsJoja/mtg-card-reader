@@ -23,6 +23,8 @@ data class Settings(
     val wifiOnlyDownload: Boolean = true,
     val exportFormat: ExportFormat = ExportFormat.CSV,
     val offline: OfflineDataInfo? = null,
+    val theme: AppTheme = AppTheme.DEFAULT,
+    val darkMode: DarkMode = DarkMode.SYSTEM,
 )
 
 /** Metadata about the imported offline card database. */
@@ -36,6 +38,8 @@ class SettingsRepository(private val context: Context) {
         val haptics = booleanPreferencesKey("haptics")
         val wifiOnly = booleanPreferencesKey("wifi_only")
         val exportFormat = stringPreferencesKey("export_format")
+        val theme = stringPreferencesKey("theme")
+        val darkMode = stringPreferencesKey("dark_mode")
         val offlineGeneration = intPreferencesKey("offline_generation")
         val offlineUpdatedAt = stringPreferencesKey("offline_updated_at")
         val offlineCount = intPreferencesKey("offline_count")
@@ -55,6 +59,8 @@ class SettingsRepository(private val context: Context) {
             haptics = this[Keys.haptics] ?: true,
             wifiOnlyDownload = this[Keys.wifiOnly] ?: true,
             exportFormat = this[Keys.exportFormat]?.let { runCatching { ExportFormat.valueOf(it) }.getOrNull() } ?: ExportFormat.CSV,
+            theme = this[Keys.theme]?.let { runCatching { AppTheme.valueOf(it) }.getOrNull() } ?: AppTheme.DEFAULT,
+            darkMode = this[Keys.darkMode]?.let { runCatching { DarkMode.valueOf(it) }.getOrNull() } ?: DarkMode.SYSTEM,
             offline = if (gen > 0 && count > 0) {
                 OfflineDataInfo(gen, this[Keys.offlineUpdatedAt].orEmpty(), count, this[Keys.offlineImportedAt] ?: 0L)
             } else {
@@ -67,6 +73,8 @@ class SettingsRepository(private val context: Context) {
     suspend fun setSound(on: Boolean) = context.dataStore.edit { it[Keys.sound] = on }
     suspend fun setHaptics(on: Boolean) = context.dataStore.edit { it[Keys.haptics] = on }
     suspend fun setWifiOnly(on: Boolean) = context.dataStore.edit { it[Keys.wifiOnly] = on }
+    suspend fun setTheme(t: AppTheme) = context.dataStore.edit { it[Keys.theme] = t.name }
+    suspend fun setDarkMode(m: DarkMode) = context.dataStore.edit { it[Keys.darkMode] = m.name }
     suspend fun setExportFormat(f: ExportFormat) = context.dataStore.edit { it[Keys.exportFormat] = f.name }
 
     suspend fun lastOfflineGeneration(): Int = context.dataStore.data.first()[Keys.offlineGeneration] ?: 0

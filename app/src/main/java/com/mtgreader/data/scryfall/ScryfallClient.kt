@@ -26,6 +26,10 @@ class ScryfallClient(
     suspend fun cardNames(): List<String> =
         get(base.newBuilder().addPathSegments("catalog/card-names").build(), Catalog.serializer())?.data.orEmpty()
 
+    /** Up to 20 card names for type-ahead. */
+    suspend fun autocomplete(query: String): List<String> =
+        get(base.newBuilder().addPathSegments("cards/autocomplete").addQueryParameter("q", query).build(), Catalog.serializer())?.data.orEmpty()
+
     suspend fun cardNamed(exactName: String): ScryfallCard? =
         get(base.newBuilder().addPathSegments("cards/named").addQueryParameter("exact", exactName).build(), ScryfallCard.serializer())
 
@@ -71,7 +75,6 @@ class ScryfallClient(
 
     private fun request(url: HttpUrl) = Request.Builder()
         .url(url)
-        .header("User-Agent", "MtgCardReader/${BuildConfig.VERSION_NAME}")
         .header("Accept", "application/json;q=0.9,*/*;q=0.8")
         .build()
 
@@ -84,7 +87,23 @@ class ScryfallClient(
     companion object {
         private const val MIN_INTERVAL_MS = 110L
 
+        val USER_AGENT = "MtgCardReader/${BuildConfig.VERSION_NAME}"
+
+        /**
+         * Shared by API calls, the bulk download and Coil image loading. Scryfall's image CDN
+         * rejects OkHttp's default User-Agent with HTTP 400, so every request gets ours.
+         */
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                chain.proceed(
+                    if (req.header("User-Agent").isNullOrBlank() || req.header("User-Agent")!!.startsWith("okhttp")) {
+                        req.newBuilder().header("User-Agent", USER_AGENT).build()
+                    } else {
+                        req
+                    },
+                )
+            }
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .build()
