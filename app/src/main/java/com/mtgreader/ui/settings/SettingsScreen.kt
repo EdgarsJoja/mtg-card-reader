@@ -108,6 +108,7 @@ class SettingsViewModel(private val c: AppContainer, context: Context) : ViewMod
     fun setSensitivity(s: Sensitivity) = viewModelScope.launch { c.settings.setSensitivity(s) }
     fun setSound(on: Boolean) = viewModelScope.launch { c.settings.setSound(on) }
     fun setHaptics(on: Boolean) = viewModelScope.launch { c.settings.setHaptics(on) }
+    fun setGroupBasicLands(on: Boolean) = viewModelScope.launch { c.settings.setGroupBasicLands(on) }
     fun setWifiOnly(on: Boolean) = viewModelScope.launch { c.settings.setWifiOnly(on) }
 
     fun startDownload(context: Context) = BulkDownloadWorker.enqueue(context.applicationContext, settings.value.wifiOnlyDownload)
@@ -231,6 +232,11 @@ fun SettingsScreen(onBack: () -> Unit) {
                     ListItem(
                         headlineContent = { Text("Vibrate on scan") },
                         trailingContent = { Switch(checked = s.haptics, onCheckedChange = vm::setHaptics) },
+                    )
+                    ListItem(
+                        headlineContent = { Text("Group basic lands") },
+                        supportingContent = { Text("Show one row per basic land regardless of printing") },
+                        trailingContent = { Switch(checked = s.groupBasicLands, onCheckedChange = vm::setGroupBasicLands) },
                     )
                 }
             }

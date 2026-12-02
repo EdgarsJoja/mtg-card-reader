@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -56,6 +57,8 @@ data class DeckUiState(
     /** Copies per card name across both boards, and in the main deck only. */
     val copiesByName: Map<String, Int> = emptyMap(),
     val mainCopiesByName: Map<String, Int> = emptyMap(),
+    /** Display entry id -> real entries, for basic lands collapsed across printings. */
+    val printingGroups: Map<Long, List<DeckEntryEntity>> = emptyMap(),
 )
 
 @OptIn(kotlinx.coroutines.FlowPreview::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -65,8 +68,11 @@ class DeckViewModel(private val c: AppContainer, val deckId: Long) : ViewModel()
     private val entries = c.decks.entries(deckId).shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
 
     // Derived data (sections, stats, totals) is computed off the main thread on every change.
-    val state: StateFlow<DeckUiState> = combine(c.decks.deck(deckId), entries) { deck, entries ->
-        val sections = sections(entries)
+    private val groupBasicLands = c.settings.settings.map { it.groupBasicLands }.distinctUntilChanged()
+
+    val state: StateFlow<DeckUiState> = combine(c.decks.deck(deckId), entries, groupBasicLands) { deck, entries, grouping ->
+        val grouped = if (grouping) groupBasics(entries) else GroupedEntries(entries, emptyMap())
+        val sections = sections(grouped.entries)
         DeckUiState(
             name = deck?.name.orEmpty(),
             createdAt = deck?.createdAt ?: 0,
@@ -81,6 +87,7 @@ class DeckViewModel(private val c: AppContainer, val deckId: Long) : ViewModel()
             loaded = true,
             copiesByName = entries.groupingBy { it.name.lowercase() }.fold(0) { acc, e -> acc + e.quantity },
             mainCopiesByName = entries.filter { it.board == Board.MAIN }.groupingBy { it.name }.fold(0) { acc, e -> acc + e.quantity },
+            printingGroups = grouped.members,
         )
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DeckUiState())
 
@@ -153,10 +160,21 @@ class DeckViewModel(private val c: AppContainer, val deckId: Long) : ViewModel()
     private val _printings = MutableStateFlow<List<CardEntity>?>(null)
     val printings: StateFlow<List<CardEntity>?> = _printings
 
+    /** Real entries behind a (possibly grouped) display entry. */
+    private fun membersOf(e: DeckEntryEntity): List<DeckEntryEntity> = state.value.printingGroups[e.id] ?: listOf(e)
+
+    /** Printings behind a grouped display entry, or null if it isn't grouped. */
+    fun printingsOf(e: DeckEntryEntity): List<DeckEntryEntity>? = state.value.printingGroups[e.id]
+
     fun increment(e: DeckEntryEntity) = viewModelScope.launch { c.decks.adjust(e.id, +1) }
-    fun decrement(e: DeckEntryEntity) = viewModelScope.launch { c.decks.adjust(e.id, -1) }
-    fun remove(e: DeckEntryEntity) = viewModelScope.launch { c.decks.remove(e.id) }
-    fun moveTo(e: DeckEntryEntity, board: Board) = viewModelScope.launch { c.decks.moveToBoard(e, board) }
+
+    /** For a group, removes a copy of the most recently added printing. */
+    fun decrement(e: DeckEntryEntity) = viewModelScope.launch {
+        c.decks.adjust(membersOf(e).maxBy { it.addedAt }.id, -1)
+    }
+
+    fun remove(e: DeckEntryEntity) = viewModelScope.launch { membersOf(e).forEach { c.decks.remove(it.id) } }
+    fun moveTo(e: DeckEntryEntity, board: Board) = viewModelScope.launch { membersOf(e).forEach { c.decks.moveToBoard(it, board) } }
     fun rename(name: String) = viewModelScope.launch { c.decks.rename(deckId, name) }
     fun delete(onDone: () -> Unit) = viewModelScope.launch { c.decks.delete(deckId); onDone() }
 
@@ -167,7 +185,8 @@ class DeckViewModel(private val c: AppContainer, val deckId: Long) : ViewModel()
 
     fun changePrinting(e: DeckEntryEntity, card: CardEntity) = viewModelScope.launch {
         c.cards.cache(card)
-        c.decks.changePrinting(e, card)
+        // For a group, every printing is re-filed under the chosen one (they merge into one row).
+        membersOf(e).forEach { c.decks.changePrinting(it, card) }
     }
 
     fun rememberFormat(f: ExportFormat) = viewModelScope.launch { c.settings.setExportFormat(f) }

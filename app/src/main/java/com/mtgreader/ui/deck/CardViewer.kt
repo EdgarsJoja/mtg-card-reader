@@ -101,6 +101,8 @@ fun SharedTransitionScope.CardViewer(
     onRemove: (DeckEntryEntity) -> Unit,
     /** "40% in hand · 47% T2 …" for main-deck cards, or null. */
     odds: (DeckEntryEntity) -> String? = { null },
+    /** Real printings behind a grouped entry (basic lands), or null. */
+    printingsOf: (DeckEntryEntity) -> List<DeckEntryEntity>? = { null },
     onPlay: Boolean = true,
     onTogglePlay: (Boolean) -> Unit = {},
 ) {
@@ -146,8 +148,13 @@ fun SharedTransitionScope.CardViewer(
                     Text(e.name, color = Color.White, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ManaCost(e.manaCost, size = 16.dp)
+                        val group = printingsOf(e)
                         Text(
-                            "${e.setName} · #${e.collectorNumber} · ${e.rarity.replaceFirstChar { it.uppercase() }}",
+                            if (group != null) {
+                                group.sortedBy { it.id }.joinToString(" · ") { "${it.setCode.uppercase()} ×${it.quantity}" }
+                            } else {
+                                "${e.setName} · #${e.collectorNumber} · ${e.rarity.replaceFirstChar { it.uppercase() }}"
+                            },
                             color = Color.White.copy(alpha = 0.7f),
                             style = MaterialTheme.typography.bodySmall,
                         )

@@ -195,6 +195,7 @@ fun DeckScreen(deckId: Long, onBack: () -> Unit, onScanMore: () -> Unit, openAdd
                     onPrinting = { printingFor = it; vm.loadPrintings(it) },
                     onRemove = vm::remove,
                     odds = ::oddsFor,
+                    printingsOf = vm::printingsOf,
                     onPlay = onPlay,
                     onTogglePlay = { vm.onPlay.value = it },
                 )
@@ -375,6 +376,7 @@ private fun SharedTransitionScope.DeckContent(
                             onClick = { onOpen(e) },
                             onPlus = { vm.increment(e) },
                             onMinus = { vm.decrement(e) },
+                            printings = state.printingGroups[e.id]?.size ?: 1,
                             modifier = Modifier.animateItem(),
                         )
                     }
@@ -547,6 +549,7 @@ private fun SharedTransitionScope.EntryRow(
     onClick: () -> Unit,
     onPlus: () -> Unit,
     onMinus: () -> Unit,
+    printings: Int = 1,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -569,7 +572,7 @@ private fun SharedTransitionScope.EntryRow(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ManaCost(entry.manaCost, size = 14.dp)
                 Text(
-                    "${entry.setCode.uppercase()} #${entry.collectorNumber}",
+                    if (printings > 1) "$printings printings" else "${entry.setCode.uppercase()} #${entry.collectorNumber}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -649,9 +652,17 @@ private fun SharedTransitionScope.GridCard(
 @Composable
 private fun PrintingSheet(vm: DeckViewModel, entry: DeckEntryEntity, onDismiss: () -> Unit) {
     val printings by vm.printings.collectAsStateWithLifecycle()
+    val grouped = remember(entry) { vm.printingsOf(entry) != null }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("Choose printing · ${entry.name}", style = MaterialTheme.typography.titleMedium)
+            if (grouped) {
+                Text(
+                    "Applies to all ${entry.quantity} copies",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Spacer(Modifier.height(12.dp))
             val list = printings
             when {
@@ -659,7 +670,7 @@ private fun PrintingSheet(vm: DeckViewModel, entry: DeckEntryEntity, onDismiss: 
                 list.isEmpty() -> Text("No other printings found (offline?)", Modifier.padding(24.dp))
                 else -> LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
                     items(list, key = { it.id }) { card ->
-                        val selected = card.id == entry.cardId
+                        val selected = !grouped && card.id == entry.cardId
                         Column(
                             Modifier.width(110.dp).clickable { vm.changePrinting(entry, card); onDismiss() },
                             horizontalAlignment = Alignment.CenterHorizontally,

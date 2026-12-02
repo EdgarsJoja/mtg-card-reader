@@ -26,6 +26,8 @@ data class Settings(
     val theme: AppTheme = AppTheme.DEFAULT,
     val darkMode: DarkMode = DarkMode.SYSTEM,
     val deckSort: DeckSort = DeckSort.RECENT,
+    /** Show basic lands as one row per name in deck lists, regardless of printing. */
+    val groupBasicLands: Boolean = true,
 )
 
 /** Metadata about the imported offline card database. */
@@ -42,6 +44,7 @@ class SettingsRepository(private val context: Context) {
         val theme = stringPreferencesKey("theme")
         val darkMode = stringPreferencesKey("dark_mode")
         val deckSort = stringPreferencesKey("deck_sort")
+        val groupBasics = booleanPreferencesKey("group_basics")
         val offlineGeneration = intPreferencesKey("offline_generation")
         val offlineUpdatedAt = stringPreferencesKey("offline_updated_at")
         val offlineCount = intPreferencesKey("offline_count")
@@ -59,6 +62,7 @@ class SettingsRepository(private val context: Context) {
             sensitivity = this[Keys.sensitivity]?.let { runCatching { Sensitivity.valueOf(it) }.getOrNull() } ?: Sensitivity.BALANCED,
             sound = this[Keys.sound] ?: true,
             haptics = this[Keys.haptics] ?: true,
+            groupBasicLands = this[Keys.groupBasics] ?: true,
             wifiOnlyDownload = this[Keys.wifiOnly] ?: true,
             exportFormat = this[Keys.exportFormat]?.let { runCatching { ExportFormat.valueOf(it) }.getOrNull() } ?: ExportFormat.CSV,
             theme = this[Keys.theme]?.let { runCatching { AppTheme.valueOf(it) }.getOrNull() } ?: AppTheme.DEFAULT,
@@ -75,6 +79,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setSensitivity(s: Sensitivity) = context.dataStore.edit { it[Keys.sensitivity] = s.name }
     suspend fun setSound(on: Boolean) = context.dataStore.edit { it[Keys.sound] = on }
     suspend fun setHaptics(on: Boolean) = context.dataStore.edit { it[Keys.haptics] = on }
+    suspend fun setGroupBasicLands(on: Boolean) = context.dataStore.edit { it[Keys.groupBasics] = on }
     suspend fun setWifiOnly(on: Boolean) = context.dataStore.edit { it[Keys.wifiOnly] = on }
     suspend fun setTheme(t: AppTheme) = context.dataStore.edit { it[Keys.theme] = t.name }
     suspend fun setDeckSort(v: DeckSort) = context.dataStore.edit { it[Keys.deckSort] = v.name }
